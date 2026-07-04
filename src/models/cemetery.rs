@@ -4,7 +4,7 @@ use iced::Vector;
 
 use super::{
     CemeteryMap, Delimiter, DelimiterId, DelimiterType, Grave, GraveColor, GraveId, GraveRectangle,
-    Person, PersonDate, PersonDirectory, PersonId, Tags,
+    MapObjectGeometry, MapObjectId, Person, PersonDate, PersonDirectory, PersonId, Tags,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -53,12 +53,24 @@ impl Cemetery {
         self.map.erase_delimiter(id);
     }
 
-    pub fn move_delimiter(&mut self, id: DelimiterId, delta: Vector) {
-        self.map.move_delimiter(id, delta);
-    }
-
     pub fn rotate_delimiter(&mut self, id: DelimiterId, rotation_degrees: f32) -> bool {
         self.map.rotate_delimiter(id, rotation_degrees)
+    }
+
+    pub fn move_map_object(&mut self, id: MapObjectId, delta: Vector) -> bool {
+        match id {
+            MapObjectId::Grave(id) => self.update_grave(id, |grave| grave.translated(delta)),
+            MapObjectId::Delimiter(id) => self.map.move_delimiter(id, delta),
+        }
+    }
+
+    pub fn rotate_map_object(&mut self, id: MapObjectId, rotation_degrees: f32) -> bool {
+        match id {
+            MapObjectId::Grave(id) => {
+                self.update_grave(id, |grave| grave.with_rotation(rotation_degrees))
+            }
+            MapObjectId::Delimiter(id) => self.rotate_delimiter(id, rotation_degrees),
+        }
     }
 
     pub fn update_grave(&mut self, id: GraveId, update: impl FnOnce(Grave) -> Grave) -> bool {
@@ -73,12 +85,29 @@ impl Cemetery {
         self.map.delimiter_at(point)
     }
 
+    pub fn map_object_at(&self, point: iced::Point) -> Option<MapObjectId> {
+        self.grave_at(point)
+            .map(MapObjectId::Grave)
+            .or_else(|| self.delimiter_at(point).map(MapObjectId::Delimiter))
+    }
+
     pub fn grave(&self, id: GraveId) -> Option<&Grave> {
         self.map.grave(id)
     }
 
     pub fn delimiter(&self, id: DelimiterId) -> Option<&Delimiter> {
         self.map.delimiter(id)
+    }
+
+    pub fn map_object_geometry(&self, id: MapObjectId) -> Option<MapObjectGeometry> {
+        match id {
+            MapObjectId::Grave(id) => self
+                .grave(id)
+                .map(|grave| MapObjectGeometry::new(grave.rectangle(), grave.rotation_degrees())),
+            MapObjectId::Delimiter(id) => self.delimiter(id).map(|delimiter| {
+                MapObjectGeometry::new(delimiter.rectangle(), delimiter.rotation_degrees())
+            }),
+        }
     }
 
     pub fn graves(&self) -> &[Grave] {
@@ -91,6 +120,18 @@ impl Cemetery {
 
     pub fn delimiters(&self) -> &[Delimiter] {
         self.map.delimiters()
+    }
+
+    pub fn map_object_ids(&self) -> Vec<MapObjectId> {
+        self.graves()
+            .iter()
+            .map(|grave| MapObjectId::Grave(grave.id()))
+            .chain(
+                self.delimiters()
+                    .iter()
+                    .map(|delimiter| MapObjectId::Delimiter(delimiter.id())),
+            )
+            .collect()
     }
 
     pub fn create_person_with_details(

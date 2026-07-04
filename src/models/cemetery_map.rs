@@ -74,8 +74,8 @@ impl CemeteryMap {
         }
     }
 
-    pub fn move_delimiter(&mut self, id: DelimiterId, delta: Vector) {
-        self.update_delimiter(id, |delimiter| delimiter.translated(delta));
+    pub fn move_delimiter(&mut self, id: DelimiterId, delta: Vector) -> bool {
+        self.update_delimiter(id, |delimiter| delimiter.translated(delta))
     }
 
     pub fn rotate_delimiter(&mut self, id: DelimiterId, rotation_degrees: f32) -> bool {

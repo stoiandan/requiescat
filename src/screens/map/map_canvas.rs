@@ -7,9 +7,9 @@ use super::Tool;
 use super::delimiter_drawing;
 use super::drawing;
 use super::interaction;
-use super::map_editor::{MapEditor, MapObjectId, Message};
+use super::map_editor::{MapEditor, Message};
 use crate::localization::{Language, Localizer, MessageId};
-use crate::models::GraveId;
+use crate::models::{GraveId, MapObjectId};
 
 pub struct CanvasState {
     pub(super) drag: DragState,

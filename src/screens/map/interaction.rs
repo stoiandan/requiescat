@@ -228,7 +228,7 @@ fn handle_cursor_moved(
     None
 }
 
-fn rotation_handle_at(editor: &MapEditor, cursor: Point) -> Option<super::map_editor::MapObjectId> {
+fn rotation_handle_at(editor: &MapEditor, cursor: Point) -> Option<crate::models::MapObjectId> {
     const HIT_RADIUS: f32 = 10.0;
 
     editor.rotation_targets().into_iter().rev().find(|id| {

@@ -10,7 +10,8 @@ use iced::{Background, Border, Color, Element, Length, Point, Shadow, Theme, Vec
 
 use crate::localization::{Localizer, MessageId};
 use crate::models::{
-    Cemetery, DelimiterId, GraveGps, GraveId, GraveRectangle, Person, PersonDate, PersonId, Tags,
+    Cemetery, DelimiterId, GraveGps, GraveId, GraveRectangle, MapObjectId, Person, PersonDate,
+    PersonId, Tags,
 };
 use crate::screens::ConfirmationDialog;
 use crate::theme;
@@ -82,12 +83,6 @@ pub enum Message {
     UpdatePersonDateOfDecease(PersonId, String),
     UpdatePersonTags(PersonId, String),
     CommitPendingChanges,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MapObjectId {
-    Grave(GraveId),
-    Delimiter(DelimiterId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,15 +184,18 @@ impl MapEditor {
                 UpdateOutcome::Changed
             }
             Message::MoveMapObject { id, delta } => {
-                self.move_map_object(id, delta);
-                self.invalidate_map();
-                UpdateOutcome::DeferredChange
+                if self.cemetery.move_map_object(id, delta) {
+                    self.invalidate_map();
+                    UpdateOutcome::DeferredChange
+                } else {
+                    UpdateOutcome::Unchanged
+                }
             }
             Message::RotateMapObject {
                 id,
                 rotation_degrees,
             } => {
-                if self.rotate_map_object(id, rotation_degrees) {
+                if self.cemetery.rotate_map_object(id, rotation_degrees) {
                     self.invalidate_map();
                     UpdateOutcome::DeferredChange
                 } else {
@@ -941,25 +939,6 @@ impl MapEditor {
         }
     }
 
-    fn move_map_object(&mut self, id: MapObjectId, delta: Vector) {
-        match id {
-            MapObjectId::Grave(id) => {
-                self.cemetery
-                    .update_grave(id, |grave| grave.translated(delta));
-            }
-            MapObjectId::Delimiter(id) => self.cemetery.move_delimiter(id, delta),
-        }
-    }
-
-    fn rotate_map_object(&mut self, id: MapObjectId, rotation_degrees: f32) -> bool {
-        match id {
-            MapObjectId::Grave(id) => self
-                .cemetery
-                .update_grave(id, |grave| grave.with_rotation(rotation_degrees)),
-            MapObjectId::Delimiter(id) => self.cemetery.rotate_delimiter(id, rotation_degrees),
-        }
-    }
-
     fn duplicate_last_grave_at_cursor(&mut self) -> UpdateOutcome {
         let (Some(last_created_grave), Some(top_left)) =
             (self.last_created_grave(), self.canvas_cursor)
@@ -1013,14 +992,7 @@ impl MapEditor {
     }
 
     pub(super) fn object_at(&self, point: Point) -> Option<MapObjectId> {
-        self.cemetery
-            .grave_at(point)
-            .map(MapObjectId::Grave)
-            .or_else(|| {
-                self.cemetery
-                    .delimiter_at(point)
-                    .map(MapObjectId::Delimiter)
-            })
+        self.cemetery.map_object_at(point)
     }
 
     pub(super) fn rotation_targets(&self) -> Vec<MapObjectId> {
@@ -1028,22 +1000,13 @@ impl MapEditor {
             return Vec::new();
         }
 
-        self.cemetery
-            .graves()
-            .iter()
-            .map(|grave| MapObjectId::Grave(grave.id()))
-            .chain(
-                self.cemetery
-                    .delimiters()
-                    .iter()
-                    .map(|delimiter| MapObjectId::Delimiter(delimiter.id())),
-            )
-            .collect()
+        self.cemetery.map_object_ids()
     }
 
     pub(super) fn rotation_handle_position(&self, id: MapObjectId) -> Option<Point> {
-        let rectangle = self.object_rectangle(id)?;
-        let rotation_degrees = self.object_rotation_degrees(id)?;
+        let geometry = self.cemetery.map_object_geometry(id)?;
+        let rectangle = geometry.rectangle();
+        let rotation_degrees = geometry.rotation_degrees();
         let handle_offset = 24.0 / self.camera.zoom.max(0.1);
 
         Some(rectangle.point_at_rotated(
@@ -1058,33 +1021,10 @@ impl MapEditor {
         id: MapObjectId,
         world_cursor: Point,
     ) -> Option<f32> {
-        let center = self.object_rectangle(id)?.center();
+        let center = self.cemetery.map_object_geometry(id)?.rectangle().center();
         let delta = world_cursor - center;
 
         Some(delta.y.atan2(delta.x).to_degrees() + 90.0)
-    }
-
-    fn object_rectangle(&self, id: MapObjectId) -> Option<GraveRectangle> {
-        match id {
-            MapObjectId::Grave(id) => self.cemetery.grave(id).map(|grave| grave.rectangle()),
-            MapObjectId::Delimiter(id) => self
-                .cemetery
-                .delimiter(id)
-                .map(|delimiter| delimiter.rectangle()),
-        }
-    }
-
-    fn object_rotation_degrees(&self, id: MapObjectId) -> Option<f32> {
-        match id {
-            MapObjectId::Grave(id) => self
-                .cemetery
-                .grave(id)
-                .map(|grave| grave.rotation_degrees()),
-            MapObjectId::Delimiter(id) => self
-                .cemetery
-                .delimiter(id)
-                .map(|delimiter| delimiter.rotation_degrees()),
-        }
     }
 
     fn invalidate_map(&mut self) {
