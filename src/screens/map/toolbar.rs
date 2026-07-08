@@ -61,48 +61,38 @@ impl Default for Toolbar {
 
 impl Toolbar {
     pub fn view<'a>(&'a self, localizer: &'a Localizer) -> Element<'a, ToolbarAction> {
+        macro_rules! select_tool {
+            ($icon:ident, $tool:ident, $label:ident) => {
+                tool_button(
+                    ToolbarIcon::$icon,
+                    ToolbarAction::SelectTool(Tool::$tool),
+                    self.selected_tool == Tool::$tool,
+                    localizer.text(MessageId::$label),
+                )
+            };
+        }
+
         let tools = row![
-            tool_button(
-                ToolbarIcon::Select,
-                ToolbarAction::SelectTool(Tool::Select),
-                self.selected_tool == Tool::Select,
-                localizer.text(MessageId::ToolSelect),
-            ),
-            tool_button(
-                ToolbarIcon::Draw,
-                ToolbarAction::SelectTool(Tool::Draw),
-                self.selected_tool == Tool::Draw,
-                localizer.text(MessageId::ToolDraw),
-            ),
-            tool_button(
-                ToolbarIcon::StampRegistrationObject,
-                ToolbarAction::SelectTool(Tool::StampRegistrationObject),
-                self.selected_tool == Tool::StampRegistrationObject,
-                localizer.text(MessageId::ToolStampGrave),
+            select_tool!(Select, Select, ToolSelect),
+            select_tool!(Draw, Draw, ToolDraw),
+            select_tool!(
+                StampRegistrationObject,
+                StampRegistrationObject,
+                ToolStampGrave
             ),
             styled_object_tool_button(
                 self.selected_tool == Tool::DrawStyledObject,
                 self.selected_styled_object_style,
                 localizer.text(MessageId::ToolDelimiter),
             ),
-            tool_button(
-                ToolbarIcon::Grab,
-                ToolbarAction::SelectTool(Tool::Grab),
-                self.selected_tool == Tool::Grab,
-                localizer.text(MessageId::ToolGrab),
-            ),
+            select_tool!(Grab, Grab, ToolGrab),
             tool_button(
                 ToolbarIcon::Grid,
                 ToolbarAction::ToggleGrid,
                 self.show_grid,
                 localizer.text(MessageId::ToolGrid),
             ),
-            tool_button(
-                ToolbarIcon::Erase,
-                ToolbarAction::SelectTool(Tool::Erase),
-                self.selected_tool == Tool::Erase,
-                localizer.text(MessageId::ToolErase),
-            ),
+            select_tool!(Erase, Erase, ToolErase),
             color_picker_button(
                 self.selected_registration_entity_color,
                 localizer.text(MessageId::ToolMapObjectColor),

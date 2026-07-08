@@ -34,14 +34,34 @@ pub struct MapEditor {
 }
 
 #[derive(Debug, Clone)]
+pub enum NewPersonField {
+    FirstName,
+    LastName,
+    DateOfBirth,
+    DateOfDecease,
+    Tags,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum PersonField {
+    FirstName,
+    LastName,
+    DateOfBirth,
+    DateOfDecease,
+    Tags,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum GpsAxis {
+    Latitude,
+    Longitude,
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     OpenPersonDetails(PersonId),
     SubmitNewPerson,
-    NewPersonFirstNameChanged(String),
-    NewPersonLastNameChanged(String),
-    NewPersonDateOfBirthChanged(String),
-    NewPersonDateOfDeceaseChanged(String),
-    NewPersonTagsChanged(String),
+    NewPersonFieldChanged(NewPersonField, String),
     CreateRegistrationObject(MapObjectRectangle),
     CreateStyledObject(MapObjectRectangle),
     ToolBarAction(ToolbarAction),
@@ -54,8 +74,7 @@ pub enum Message {
     PanCamera(iced::Vector),
     ZoomCamera { cursor: Point, amount: f32 },
     SelectRegistrationObject(Option<EntityId>),
-    UpdateRegistrationObjectLatitude(EntityId, String),
-    UpdateRegistrationObjectLongitude(EntityId, String),
+    UpdateRegistrationObjectGps(EntityId, GpsAxis, String),
     RegistrationTagInputChanged(EntityId, String),
     AddRegistrationTags(EntityId),
     RequestRemoveRegistrationTag(EntityId, String),
@@ -66,11 +85,7 @@ pub enum Message {
     RegistrationSearchChanged(String),
     RegisterPersonToSelectedEntity(PersonId),
     UnregisterPersonFromEntity(PersonId),
-    UpdatePersonFirstName(PersonId, String),
-    UpdatePersonLastName(PersonId, String),
-    UpdatePersonDateOfBirth(PersonId, String),
-    UpdatePersonDateOfDecease(PersonId, String),
-    UpdatePersonTags(PersonId, String),
+    UpdatePersonField(PersonId, PersonField, String),
     CommitPendingChanges,
 }
 
@@ -100,24 +115,8 @@ impl MapEditor {
                     UpdateOutcome::Unchanged
                 }
             }
-            Message::NewPersonFirstNameChanged(value) => {
-                self.new_person.first_name = value;
-                UpdateOutcome::Unchanged
-            }
-            Message::NewPersonLastNameChanged(value) => {
-                self.new_person.last_name = value;
-                UpdateOutcome::Unchanged
-            }
-            Message::NewPersonDateOfBirthChanged(value) => {
-                self.new_person.date_of_birth = value;
-                UpdateOutcome::Unchanged
-            }
-            Message::NewPersonDateOfDeceaseChanged(value) => {
-                self.new_person.date_of_decease = value;
-                UpdateOutcome::Unchanged
-            }
-            Message::NewPersonTagsChanged(value) => {
-                self.new_person.tags = value;
+            Message::NewPersonFieldChanged(field, value) => {
+                self.new_person.set(field, value);
                 UpdateOutcome::Unchanged
             }
             Message::CreateRegistrationObject(rectangle) => {
@@ -211,11 +210,8 @@ impl MapEditor {
                 }
                 UpdateOutcome::Unchanged
             }
-            Message::UpdateRegistrationObjectLatitude(id, value) => {
-                self.update_registration_object_latitude(id, value)
-            }
-            Message::UpdateRegistrationObjectLongitude(id, value) => {
-                self.update_registration_object_longitude(id, value)
+            Message::UpdateRegistrationObjectGps(id, axis, value) => {
+                self.update_map_object_gps(id, axis, value)
             }
             Message::RegistrationTagInputChanged(id, value) => {
                 self.registration_tag_inputs.insert(id, value);
@@ -277,32 +273,8 @@ impl MapEditor {
                 self.invalidate_map();
                 UpdateOutcome::Changed
             }
-            Message::UpdatePersonFirstName(id, value) => self.update_person_draft(
-                id,
-                value,
-                PersonEditDraft::with_first_name,
-                Person::with_first_name,
-            ),
-            Message::UpdatePersonLastName(id, value) => self.update_person_draft(
-                id,
-                value,
-                PersonEditDraft::with_last_name,
-                Person::with_last_name,
-            ),
-            Message::UpdatePersonDateOfBirth(id, value) => self.update_person_draft(
-                id,
-                value,
-                PersonEditDraft::with_date_of_birth,
-                Person::with_date_of_birth,
-            ),
-            Message::UpdatePersonDateOfDecease(id, value) => self.update_person_draft(
-                id,
-                value,
-                PersonEditDraft::with_date_of_decease,
-                Person::with_date_of_decease,
-            ),
-            Message::UpdatePersonTags(id, value) => {
-                self.update_person_draft(id, value, PersonEditDraft::with_tags, Person::with_tags)
+            Message::UpdatePersonField(id, field, value) => {
+                self.update_person_field(id, field, value)
             }
             Message::CommitPendingChanges => UpdateOutcome::Commit,
         }
@@ -432,28 +404,34 @@ impl MapEditor {
                     &localizer.text(MessageId::FirstName),
                     &self.new_person.first_name
                 )
-                .on_input(Message::NewPersonFirstNameChanged)
+                .on_input(|value| Message::NewPersonFieldChanged(NewPersonField::FirstName, value))
                 .padding(8),
                 text_input(
                     &localizer.text(MessageId::LastName),
                     &self.new_person.last_name
                 )
-                .on_input(Message::NewPersonLastNameChanged)
+                .on_input(|value| Message::NewPersonFieldChanged(NewPersonField::LastName, value))
                 .padding(8),
                 text_input(
                     &localizer.text(MessageId::DateOfBirthExample),
                     &self.new_person.date_of_birth
                 )
-                .on_input(Message::NewPersonDateOfBirthChanged)
+                .on_input(|value| Message::NewPersonFieldChanged(
+                    NewPersonField::DateOfBirth,
+                    value
+                ))
                 .padding(8),
                 text_input(
                     &localizer.text(MessageId::DateOfDeceaseExample),
                     &self.new_person.date_of_decease
                 )
-                .on_input(Message::NewPersonDateOfDeceaseChanged)
+                .on_input(|value| Message::NewPersonFieldChanged(
+                    NewPersonField::DateOfDecease,
+                    value
+                ))
                 .padding(8),
                 text_input(&localizer.text(MessageId::Tags), &self.new_person.tags)
-                    .on_input(Message::NewPersonTagsChanged)
+                    .on_input(|value| Message::NewPersonFieldChanged(NewPersonField::Tags, value))
                     .padding(8),
                 submit
             ]
@@ -516,8 +494,9 @@ impl MapEditor {
                             .width(Length::Fixed(82.0))
                             .size(13),
                         text_input(&localizer.text(MessageId::Latitude), &gps.latitude)
-                            .on_input(move |value| Message::UpdateRegistrationObjectLatitude(
+                            .on_input(move |value| Message::UpdateRegistrationObjectGps(
                                 registration_entity,
+                                GpsAxis::Latitude,
                                 value
                             ))
                             .padding(8)
@@ -531,8 +510,9 @@ impl MapEditor {
                             .width(Length::Fixed(82.0))
                             .size(13),
                         text_input(&localizer.text(MessageId::Longitude), &gps.longitude)
-                            .on_input(move |value| Message::UpdateRegistrationObjectLongitude(
+                            .on_input(move |value| Message::UpdateRegistrationObjectGps(
                                 registration_entity,
+                                GpsAxis::Longitude,
                                 value
                             ))
                             .padding(8)
@@ -780,19 +760,35 @@ impl MapEditor {
             column![
                 details,
                 text_input(&localizer.text(MessageId::FirstName), first_name)
-                    .on_input(move |value| Message::UpdatePersonFirstName(id, value))
+                    .on_input(move |value| Message::UpdatePersonField(
+                        id,
+                        PersonField::FirstName,
+                        value
+                    ))
                     .padding(7),
                 text_input(&localizer.text(MessageId::LastName), last_name)
-                    .on_input(move |value| Message::UpdatePersonLastName(id, value))
+                    .on_input(move |value| Message::UpdatePersonField(
+                        id,
+                        PersonField::LastName,
+                        value
+                    ))
                     .padding(7),
                 text_input(&localizer.text(MessageId::DateOfBirth), date_of_birth)
-                    .on_input(move |value| Message::UpdatePersonDateOfBirth(id, value))
+                    .on_input(move |value| Message::UpdatePersonField(
+                        id,
+                        PersonField::DateOfBirth,
+                        value
+                    ))
                     .padding(7),
                 text_input(&localizer.text(MessageId::DateOfDecease), date_of_decease)
-                    .on_input(move |value| Message::UpdatePersonDateOfDecease(id, value))
+                    .on_input(move |value| Message::UpdatePersonField(
+                        id,
+                        PersonField::DateOfDecease,
+                        value
+                    ))
                     .padding(7),
                 text_input(&localizer.text(MessageId::Tags), &tags)
-                    .on_input(move |value| Message::UpdatePersonTags(id, value))
+                    .on_input(move |value| Message::UpdatePersonField(id, PersonField::Tags, value))
                     .padding(7)
             ]
             .spacing(6),
@@ -804,6 +800,43 @@ impl MapEditor {
 
     pub fn map_world(&self) -> &MapWorld {
         &self.map_world
+    }
+
+    fn update_person_field(
+        &mut self,
+        id: PersonId,
+        field: PersonField,
+        value: String,
+    ) -> UpdateOutcome {
+        match field {
+            PersonField::FirstName => self.update_person_draft(
+                id,
+                value,
+                PersonEditDraft::with_first_name,
+                Person::with_first_name,
+            ),
+            PersonField::LastName => self.update_person_draft(
+                id,
+                value,
+                PersonEditDraft::with_last_name,
+                Person::with_last_name,
+            ),
+            PersonField::DateOfBirth => self.update_person_draft(
+                id,
+                value,
+                PersonEditDraft::with_date_of_birth,
+                Person::with_date_of_birth,
+            ),
+            PersonField::DateOfDecease => self.update_person_draft(
+                id,
+                value,
+                PersonEditDraft::with_date_of_decease,
+                Person::with_date_of_decease,
+            ),
+            PersonField::Tags => {
+                self.update_person_draft(id, value, PersonEditDraft::with_tags, Person::with_tags)
+            }
+        }
     }
 
     fn update_person_draft<Value>(
@@ -837,26 +870,11 @@ impl MapEditor {
         }
     }
 
-    fn update_registration_object_latitude(
-        &mut self,
-        id: EntityId,
-        value: String,
-    ) -> UpdateOutcome {
-        self.update_map_object_gps(id, |draft| draft.latitude = value)
-    }
-
-    fn update_registration_object_longitude(
-        &mut self,
-        id: EntityId,
-        value: String,
-    ) -> UpdateOutcome {
-        self.update_map_object_gps(id, |draft| draft.longitude = value)
-    }
-
     fn update_map_object_gps(
         &mut self,
         id: EntityId,
-        update: impl FnOnce(&mut MapObjectGpsEditDraft),
+        axis: GpsAxis,
+        value: String,
     ) -> UpdateOutcome {
         let Some(grave) = self.map_world.registration_object(id) else {
             return UpdateOutcome::Unchanged;
@@ -866,7 +884,7 @@ impl MapEditor {
             &grave,
             self.map_object_gps_edits.get(&id),
         );
-        update(&mut draft);
+        draft.set(axis, value);
         self.update_map_object_gps_draft(id, draft)
     }
 
@@ -1361,24 +1379,34 @@ mod tests {
     fn new_person_requires_name_and_valid_birth_date() {
         let mut editor = MapEditor::default();
 
-        editor.update(Message::NewPersonFirstNameChanged("Ada".to_owned()));
-        editor.update(Message::NewPersonLastNameChanged("Lovelace".to_owned()));
-        editor.update(Message::NewPersonDateOfBirthChanged(
+        editor.update(Message::NewPersonFieldChanged(
+            NewPersonField::FirstName,
+            "Ada".to_owned(),
+        ));
+        editor.update(Message::NewPersonFieldChanged(
+            NewPersonField::LastName,
+            "Lovelace".to_owned(),
+        ));
+        editor.update(Message::NewPersonFieldChanged(
+            NewPersonField::DateOfBirth,
             "not a date".to_owned(),
         ));
 
         assert!(!editor.can_submit_new_person());
 
-        editor.update(Message::NewPersonDateOfBirthChanged(
+        editor.update(Message::NewPersonFieldChanged(
+            NewPersonField::DateOfBirth,
             "10-12-1815".to_owned(),
         ));
-        editor.update(Message::NewPersonDateOfDeceaseChanged(
+        editor.update(Message::NewPersonFieldChanged(
+            NewPersonField::DateOfDecease,
             "also bad".to_owned(),
         ));
 
         assert!(!editor.can_submit_new_person());
 
-        editor.update(Message::NewPersonDateOfDeceaseChanged(
+        editor.update(Message::NewPersonFieldChanged(
+            NewPersonField::DateOfDecease,
             "27-11-1852".to_owned(),
         ));
 
@@ -1390,8 +1418,9 @@ mod tests {
         let mut editor = MapEditor::default();
         let person_id = create_person(&mut editor, None);
 
-        editor.update(Message::UpdatePersonDateOfBirth(
+        editor.update(Message::UpdatePersonField(
             person_id,
+            PersonField::DateOfBirth,
             "10-12-181".to_owned(),
         ));
 
@@ -1410,8 +1439,9 @@ mod tests {
             Some("10-12-1815")
         );
 
-        editor.update(Message::UpdatePersonDateOfBirth(
+        editor.update(Message::UpdatePersonField(
             person_id,
+            PersonField::DateOfBirth,
             "10-12-1816".to_owned(),
         ));
 
@@ -1520,8 +1550,9 @@ mod tests {
         let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
 
         assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectLatitude(
+            editor.update(Message::UpdateRegistrationObjectGps(
                 registration_entity,
+                GpsAxis::Latitude,
                 "51° 30′".to_owned()
             )),
             UpdateOutcome::Unchanged
@@ -1542,15 +1573,17 @@ mod tests {
         );
 
         assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectLatitude(
+            editor.update(Message::UpdateRegistrationObjectGps(
                 registration_entity,
+                GpsAxis::Latitude,
                 "51° 30′ 26.64″ N".to_owned()
             )),
             UpdateOutcome::Unchanged
         );
         assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectLongitude(
+            editor.update(Message::UpdateRegistrationObjectGps(
                 registration_entity,
+                GpsAxis::Longitude,
                 "0° 7′ 40.08″ W".to_owned()
             )),
             UpdateOutcome::Changed
@@ -1575,25 +1608,29 @@ mod tests {
     fn empty_map_object_gps_clears_saved_coordinates() {
         let mut editor = MapEditor::default();
         let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
-        editor.update(Message::UpdateRegistrationObjectLatitude(
+        editor.update(Message::UpdateRegistrationObjectGps(
             registration_entity,
+            GpsAxis::Latitude,
             "51° 30′ 26.64″ N".to_owned(),
         ));
-        editor.update(Message::UpdateRegistrationObjectLongitude(
+        editor.update(Message::UpdateRegistrationObjectGps(
             registration_entity,
+            GpsAxis::Longitude,
             "0° 7′ 40.08″ W".to_owned(),
         ));
 
         assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectLatitude(
+            editor.update(Message::UpdateRegistrationObjectGps(
                 registration_entity,
+                GpsAxis::Latitude,
                 " ".to_owned()
             )),
             UpdateOutcome::Unchanged
         );
         assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectLongitude(
+            editor.update(Message::UpdateRegistrationObjectGps(
                 registration_entity,
+                GpsAxis::Longitude,
                 " ".to_owned()
             )),
             UpdateOutcome::Changed
@@ -1691,8 +1728,9 @@ mod tests {
         let person_id = create_person(&mut editor, Some(registration_entity));
 
         assert_eq!(
-            editor.update(Message::UpdatePersonTags(
+            editor.update(Message::UpdatePersonField(
                 person_id,
+                PersonField::Tags,
                 "first programmer, countess".to_owned()
             )),
             UpdateOutcome::Changed

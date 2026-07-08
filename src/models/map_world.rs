@@ -12,9 +12,9 @@ use super::{
 pub struct MapWorld {
     entities: Vec<EntityId>,
     geometry: HashMap<EntityId, GeometryComponent>,
-    appearance: HashMap<EntityId, AppearanceComponent>,
+    appearance: HashMap<EntityId, MapObjectColor>,
     person_registration: HashMap<EntityId, PersonRegistrationComponent>,
-    styles: HashMap<EntityId, StyleComponent>,
+    styles: HashMap<EntityId, MapObjectStyle>,
     people: Vec<Person>,
     next_person_id: i64,
     next_entity_id: i64,
@@ -40,20 +40,10 @@ impl GeometryComponent {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct AppearanceComponent {
-    color: MapObjectColor,
-}
-
 #[derive(Debug, Clone, Default)]
 struct PersonRegistrationComponent {
     gps: Option<MapObjectGps>,
     tags: Tags,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct StyleComponent {
-    style: MapObjectStyle,
 }
 
 impl MapWorld {
@@ -83,7 +73,7 @@ impl MapWorld {
         self.insert_person_registration_components(
             entity,
             GeometryComponent::new(rectangle, 0.0),
-            AppearanceComponent { color },
+            color,
             PersonRegistrationComponent::default(),
         );
         entity
@@ -96,12 +86,7 @@ impl MapWorld {
         style: MapObjectStyle,
     ) -> EntityId {
         let entity = self.spawn_entity();
-        self.insert_style_components(
-            entity,
-            GeometryComponent::new(rectangle, 0.0),
-            AppearanceComponent { color },
-            StyleComponent { style },
-        );
+        self.insert_style_components(entity, GeometryComponent::new(rectangle, 0.0), color, style);
         entity
     }
 
@@ -137,25 +122,13 @@ impl MapWorld {
     }
 
     pub fn registration_entity_at(&self, point: Point) -> Option<EntityId> {
-        self.entities.iter().rev().find_map(|entity| {
-            self.person_registration
-                .contains_key(entity)
-                .then(|| self.geometry.get(entity))
-                .flatten()
-                .filter(|geometry| geometry.contains(point))
-                .map(|_| *entity)
+        self.entity_with_component_at(point, |entity| {
+            self.person_registration.contains_key(&entity)
         })
     }
 
     pub fn styled_entity_at(&self, point: Point) -> Option<EntityId> {
-        self.entities.iter().rev().find_map(|entity| {
-            self.styles
-                .contains_key(entity)
-                .then(|| self.geometry.get(entity))
-                .flatten()
-                .filter(|geometry| geometry.contains(point))
-                .map(|_| *entity)
-        })
+        self.entity_with_component_at(point, |entity| self.styles.contains_key(&entity))
     }
 
     pub fn entity_at(&self, point: Point) -> Option<EntityId> {
@@ -317,18 +290,11 @@ impl MapWorld {
     }
 
     fn unassign_all_from_entity(&mut self, entity: EntityId) {
-        self.people = self
-            .people
-            .iter()
-            .cloned()
-            .map(|person| {
-                if person.registered_entity() == Some(entity) {
-                    person.unregistered_from_entity()
-                } else {
-                    person
-                }
-            })
-            .collect();
+        for person in &mut self.people {
+            if person.registered_entity() == Some(entity) {
+                *person = person.clone().unregistered_from_entity();
+            }
+        }
     }
 
     fn insert_object_record(&mut self, object: MapObject) {
@@ -360,9 +326,7 @@ impl MapWorld {
         self.insert_person_registration_components(
             id,
             GeometryComponent::new(object.rectangle(), object.rotation_degrees()),
-            AppearanceComponent {
-                color: object.color(),
-            },
+            object.color(),
             PersonRegistrationComponent {
                 gps: object.gps(),
                 tags: object.tags().clone(),
@@ -374,11 +338,11 @@ impl MapWorld {
         &mut self,
         id: EntityId,
         geometry: GeometryComponent,
-        appearance: AppearanceComponent,
+        color: MapObjectColor,
         registration: PersonRegistrationComponent,
     ) {
         self.geometry.insert(id, geometry);
-        self.appearance.insert(id, appearance);
+        self.appearance.insert(id, color);
         self.person_registration.insert(id, registration);
         self.styles.remove(&id);
     }
@@ -387,12 +351,8 @@ impl MapWorld {
         self.insert_style_components(
             id,
             GeometryComponent::new(object.rectangle(), object.rotation_degrees()),
-            AppearanceComponent {
-                color: object.color(),
-            },
-            StyleComponent {
-                style: object.style(),
-            },
+            object.color(),
+            object.style(),
         );
     }
 
@@ -400,13 +360,27 @@ impl MapWorld {
         &mut self,
         id: EntityId,
         geometry: GeometryComponent,
-        appearance: AppearanceComponent,
-        style: StyleComponent,
+        color: MapObjectColor,
+        style: MapObjectStyle,
     ) {
         self.geometry.insert(id, geometry);
-        self.appearance.insert(id, appearance);
+        self.appearance.insert(id, color);
         self.styles.insert(id, style);
         self.person_registration.remove(&id);
+    }
+
+    fn entity_with_component_at(
+        &self,
+        point: Point,
+        has_component: impl Fn(EntityId) -> bool,
+    ) -> Option<EntityId> {
+        self.entities.iter().rev().copied().find(|entity| {
+            has_component(*entity)
+                && self
+                    .geometry
+                    .get(entity)
+                    .is_some_and(|geometry| geometry.contains(point))
+        })
     }
 
     fn registration_object_for_entity(&self, entity: EntityId) -> Option<MapObject> {
@@ -417,7 +391,7 @@ impl MapWorld {
         Some(MapObject::from_parts(
             entity,
             geometry.rectangle,
-            appearance.color,
+            *appearance,
             geometry.rotation_degrees,
             grave.gps,
             grave.tags.clone(),
@@ -433,9 +407,9 @@ impl MapWorld {
         Some(MapObject::styled(
             entity,
             geometry.rectangle,
-            appearance.color,
+            *appearance,
             geometry.rotation_degrees,
-            delimiter.style,
+            *delimiter,
         ))
     }
 }

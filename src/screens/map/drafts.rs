@@ -1,3 +1,4 @@
+use super::map_editor::{GpsAxis, NewPersonField};
 use crate::models::{EntityId, MapObject, MapObjectGps, PersonDate, Tags};
 
 #[derive(Debug, Clone, Default)]
@@ -34,6 +35,16 @@ pub(super) struct MapObjectGpsEditDraft {
 }
 
 impl NewPersonDraft {
+    pub(super) fn set(&mut self, field: NewPersonField, value: String) {
+        match field {
+            NewPersonField::FirstName => self.first_name = value,
+            NewPersonField::LastName => self.last_name = value,
+            NewPersonField::DateOfBirth => self.date_of_birth = value,
+            NewPersonField::DateOfDecease => self.date_of_decease = value,
+            NewPersonField::Tags => self.tags = value,
+        }
+    }
+
     pub(super) fn details(&self) -> Option<NewPersonDetails> {
         let first_name = non_empty_trimmed(&self.first_name)?;
         let last_name = non_empty_trimmed(&self.last_name)?;
@@ -126,6 +137,13 @@ impl MapObjectGpsEditDraft {
             MapObjectGps::parse_parts(&self.latitude, &self.longitude)
                 .ok()
                 .map(Some)
+        }
+    }
+
+    pub(super) fn set(&mut self, axis: GpsAxis, value: String) {
+        match axis {
+            GpsAxis::Latitude => self.latitude = value,
+            GpsAxis::Longitude => self.longitude = value,
         }
     }
 }

@@ -318,57 +318,17 @@ impl WorkspaceSession {
 
 #[derive(Debug, Clone)]
 enum AppStatus {
-    RawError(String),
-    LibraryUnavailable,
-    CemeteryImported,
-    CouldNotLoadCemetery(String),
-    CouldNotImportCemetery(String),
-    CouldNotCreateCemetery(String),
-    CemeteryDeleted,
-    CouldNotDeleteCemetery(String),
-    ExportSaveFailed,
-    CemeteryExported,
-    CouldNotExportCemetery(String),
-    CemeteryPdfExported,
-    CouldNotExportCemeteryPdf(String),
-    CouldNotRefreshCemeteries(String),
+    Raw(String),
+    Text(MessageId),
+    Error(MessageId, String),
 }
 
 impl AppStatus {
     fn localized(&self, localizer: &Localizer) -> String {
         match self {
-            Self::RawError(error) => error.clone(),
-            Self::LibraryUnavailable => localizer.text(MessageId::LibraryUnavailable),
-            Self::CemeteryImported => localizer.text(MessageId::CemeteryImported),
-            Self::CouldNotLoadCemetery(error) => {
-                localizer.value(MessageId::CouldNotLoadCemetery, "error", error.as_str())
-            }
-            Self::CouldNotImportCemetery(error) => {
-                localizer.value(MessageId::CouldNotImportCemetery, "error", error.as_str())
-            }
-            Self::CouldNotCreateCemetery(error) => {
-                localizer.value(MessageId::CouldNotCreateCemetery, "error", error.as_str())
-            }
-            Self::CemeteryDeleted => localizer.text(MessageId::CemeteryDeleted),
-            Self::CouldNotDeleteCemetery(error) => {
-                localizer.value(MessageId::CouldNotDeleteCemetery, "error", error.as_str())
-            }
-            Self::ExportSaveFailed => localizer.text(MessageId::ExportSaveFailed),
-            Self::CemeteryExported => localizer.text(MessageId::CemeteryExported),
-            Self::CouldNotExportCemetery(error) => {
-                localizer.value(MessageId::CouldNotExportCemetery, "error", error.as_str())
-            }
-            Self::CemeteryPdfExported => localizer.text(MessageId::CemeteryPdfExported),
-            Self::CouldNotExportCemeteryPdf(error) => localizer.value(
-                MessageId::CouldNotExportCemeteryPdf,
-                "error",
-                error.as_str(),
-            ),
-            Self::CouldNotRefreshCemeteries(error) => localizer.value(
-                MessageId::CouldNotRefreshCemeteries,
-                "error",
-                error.as_str(),
-            ),
+            Self::Raw(error) => error.clone(),
+            Self::Text(id) => localizer.text(*id),
+            Self::Error(id, error) => localizer.value(*id, "error", error.as_str()),
         }
     }
 }
@@ -400,15 +360,11 @@ impl Requiescat {
                     Err(error) => (
                         Some(library),
                         Vec::new(),
-                        Some(AppStatus::RawError(error.to_string())),
+                        Some(AppStatus::Raw(error.to_string())),
                     ),
                 }
             }
-            Err(error) => (
-                None,
-                Vec::new(),
-                Some(AppStatus::RawError(error.to_string())),
-            ),
+            Err(error) => (None, Vec::new(), Some(AppStatus::Raw(error.to_string()))),
         };
 
         let (window_id, open) = window::open(window::Settings {
@@ -988,7 +944,7 @@ impl Requiescat {
 
     fn delete_cemetery(&mut self, path: PathBuf) {
         let Some(library) = &self.library else {
-            self.status = Some(AppStatus::LibraryUnavailable);
+            self.status = Some(AppStatus::Text(MessageId::LibraryUnavailable));
             return;
         };
 
@@ -996,10 +952,13 @@ impl Requiescat {
             Ok(()) => {
                 self.selected_cemetery = None;
                 self.refresh_cemeteries();
-                self.status = Some(AppStatus::CemeteryDeleted);
+                self.status = Some(AppStatus::Text(MessageId::CemeteryDeleted));
             }
             Err(error) => {
-                self.status = Some(AppStatus::CouldNotDeleteCemetery(error.to_string()));
+                self.status = Some(AppStatus::Error(
+                    MessageId::CouldNotDeleteCemetery,
+                    error.to_string(),
+                ));
             }
         }
     }
@@ -1022,7 +981,10 @@ impl Requiescat {
                     .unwrap_or_else(Task::none)
             }
             Err(error) => {
-                self.status = Some(AppStatus::CouldNotLoadCemetery(error.to_string()));
+                self.status = Some(AppStatus::Error(
+                    MessageId::CouldNotLoadCemetery,
+                    error.to_string(),
+                ));
                 Task::none()
             }
         }
@@ -1030,7 +992,7 @@ impl Requiescat {
 
     fn import_cemetery(&mut self, source: PathBuf) {
         let Some(library) = &self.library else {
-            self.status = Some(AppStatus::LibraryUnavailable);
+            self.status = Some(AppStatus::Text(MessageId::LibraryUnavailable));
             return;
         };
 
@@ -1039,17 +1001,20 @@ impl Requiescat {
                 self.selected_cemetery = Some(imported);
                 self.show_cemeteries = true;
                 self.refresh_cemeteries();
-                self.status = Some(AppStatus::CemeteryImported);
+                self.status = Some(AppStatus::Text(MessageId::CemeteryImported));
             }
             Err(error) => {
-                self.status = Some(AppStatus::CouldNotImportCemetery(error.to_string()));
+                self.status = Some(AppStatus::Error(
+                    MessageId::CouldNotImportCemetery,
+                    error.to_string(),
+                ));
             }
         }
     }
 
     fn create_cemetery(&mut self) -> Task<Message> {
         let Some(library) = &self.library else {
-            self.status = Some(AppStatus::LibraryUnavailable);
+            self.status = Some(AppStatus::Text(MessageId::LibraryUnavailable));
             return Task::none();
         };
 
@@ -1062,7 +1027,10 @@ impl Requiescat {
                 self.load_selected_cemetery()
             }
             Err(error) => {
-                self.status = Some(AppStatus::CouldNotCreateCemetery(error.to_string()));
+                self.status = Some(AppStatus::Error(
+                    MessageId::CouldNotCreateCemetery,
+                    error.to_string(),
+                ));
                 Task::none()
             }
         }
@@ -1078,8 +1046,11 @@ impl Requiescat {
         };
 
         self.status = match library.export(source, &destination) {
-            Ok(()) => Some(AppStatus::CemeteryExported),
-            Err(error) => Some(AppStatus::CouldNotExportCemetery(error.to_string())),
+            Ok(()) => Some(AppStatus::Text(MessageId::CemeteryExported)),
+            Err(error) => Some(AppStatus::Error(
+                MessageId::CouldNotExportCemetery,
+                error.to_string(),
+            )),
         };
     }
 
@@ -1099,8 +1070,11 @@ impl Requiescat {
         };
 
         self.status = match export_cemetery_map(self.editor.map_world(), &destination, &options) {
-            Ok(()) => Some(AppStatus::CemeteryPdfExported),
-            Err(error) => Some(AppStatus::CouldNotExportCemeteryPdf(error.to_string())),
+            Ok(()) => Some(AppStatus::Text(MessageId::CemeteryPdfExported)),
+            Err(error) => Some(AppStatus::Error(
+                MessageId::CouldNotExportCemeteryPdf,
+                error.to_string(),
+            )),
         };
     }
 
@@ -1156,7 +1130,10 @@ impl Requiescat {
         match library.cemeteries() {
             Ok(cemeteries) => self.cemeteries = cemeteries,
             Err(error) => {
-                self.status = Some(AppStatus::CouldNotRefreshCemeteries(error.to_string()))
+                self.status = Some(AppStatus::Error(
+                    MessageId::CouldNotRefreshCemeteries,
+                    error.to_string(),
+                ))
             }
         }
     }
@@ -1169,7 +1146,7 @@ impl Requiescat {
 
     fn save_changes_before_export(&mut self) -> bool {
         if self.session.has_unsaved_changes() && !self.save_active_cemetery() {
-            self.status = Some(AppStatus::ExportSaveFailed);
+            self.status = Some(AppStatus::Text(MessageId::ExportSaveFailed));
             false
         } else {
             true
