@@ -6,12 +6,12 @@ use iced::{Point, Size};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::models::{
-    Cemetery, Delimiter, DelimiterId, DelimiterType, Grave, GraveColor, GraveGps, GraveId,
-    GraveRectangle, Person, PersonDate, PersonId, Tags,
+    EntityId, MapObject, MapObjectColor, MapObjectGps, MapObjectRectangle, MapObjectStyle,
+    MapWorld, Person, PersonDate, PersonId, Tags,
 };
 
 const APPLICATION_ID: &str = "requiescat";
-const CURRENT_SCHEMA_VERSION: u32 = 4;
+const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug)]
 pub enum PersistenceError {
@@ -107,7 +107,7 @@ impl CemeteryLibrary {
         let file_name = cemetery_file_name(name)?;
         let destination = unique_destination(&self.directory, &file_name);
         let repository = SqliteCemeteryRepository::new(destination.clone());
-        repository.save(&Cemetery::default())?;
+        repository.save(&MapWorld::default())?;
         Ok(destination)
     }
 
@@ -166,95 +166,64 @@ impl SqliteCemeteryRepository {
         if !table_exists(&connection, "requiescat_metadata")? {
             initialize_schema(&connection)?;
         }
-        migrate_schema(&connection)?;
         Ok(connection)
     }
 
-    pub fn load(&self) -> Result<Cemetery, PersistenceError> {
+    pub fn load(&self) -> Result<MapWorld, PersistenceError> {
         let connection = Connection::open(&self.path)?;
         configure_connection(&connection)?;
-        if table_exists(&connection, "requiescat_metadata")? {
-            migrate_schema(&connection)?;
-        }
         validate_current_schema(&connection)?;
 
-        Ok(Cemetery::from_records(
-            load_graves(&connection)?,
-            load_delimiters(&connection)?,
+        Ok(MapWorld::from_records(
+            load_objects(&connection)?,
             load_people(&connection)?,
         ))
     }
 
-    pub fn save(&self, cemetery: &Cemetery) -> Result<(), PersistenceError> {
+    pub fn save(&self, world: &MapWorld) -> Result<(), PersistenceError> {
         let mut connection = self.writable_connection()?;
         validate_current_schema(&connection)?;
         let transaction = connection.transaction()?;
 
         transaction.execute("DELETE FROM persons", [])?;
-        transaction.execute("DELETE FROM graves", [])?;
-        transaction.execute("DELETE FROM delimiters", [])?;
+        transaction.execute("DELETE FROM map_objects", [])?;
 
-        insert_graves(&transaction, cemetery)?;
-        insert_delimiters(&transaction, cemetery)?;
-        insert_people(&transaction, cemetery)?;
+        insert_entities(&transaction, world)?;
+        insert_people(&transaction, world)?;
 
         transaction.commit()?;
         Ok(())
     }
 }
 
-fn load_graves(connection: &Connection) -> Result<Vec<Grave>, PersistenceError> {
+fn load_objects(connection: &Connection) -> Result<Vec<MapObject>, PersistenceError> {
     let mut statement = connection.prepare(
         "
-        SELECT id, x, y, width, height, color, rotation_degrees, gps, tags
-        FROM graves
-        ORDER BY id
+        SELECT id, x, y, width, height, color, rotation_degrees, gps, tags, style
+        FROM map_objects
+        ORDER BY z_index, id
         ",
     )?;
     let rows = statement.query_map([], |row| {
-        Ok(GraveRow {
-            id: row.get(0)?,
-            x: row.get(1)?,
-            y: row.get(2)?,
-            width: row.get(3)?,
-            height: row.get(4)?,
-            color: row.get(5)?,
-            rotation_degrees: row.get(6)?,
+        Ok(MapObjectRow {
+            entity: MapEntityRow {
+                id: row.get(0)?,
+                x: row.get(1)?,
+                y: row.get(2)?,
+                width: row.get(3)?,
+                height: row.get(4)?,
+                color: row.get(5)?,
+                rotation_degrees: row.get(6)?,
+            },
             gps: row.get(7)?,
             tags: row.get(8)?,
+            style: row.get(9)?,
         })
     })?;
 
     rows.collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .map(Grave::try_from)
-        .collect()
-}
-
-fn load_delimiters(connection: &Connection) -> Result<Vec<Delimiter>, PersistenceError> {
-    let mut statement = connection.prepare(
-        "
-        SELECT id, x, y, width, height, color, type, rotation_degrees
-        FROM delimiters
-        ORDER BY id
-        ",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok(DelimiterRow {
-            id: row.get(0)?,
-            x: row.get(1)?,
-            y: row.get(2)?,
-            width: row.get(3)?,
-            height: row.get(4)?,
-            color: row.get(5)?,
-            delimiter_type: row.get(6)?,
-            rotation_degrees: row.get(7)?,
-        })
-    })?;
-
-    rows.collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(Delimiter::try_from)
+        .map(MapObject::try_from)
         .collect()
 }
 
@@ -262,7 +231,7 @@ fn load_people(connection: &Connection) -> Result<Vec<Person>, PersistenceError>
     let mut statement = connection.prepare(
         "
         SELECT id, first_name, last_name, date_of_birth,
-               COALESCE(date_of_decease, ''), grave_id, tags
+               COALESCE(date_of_decease, ''), registered_entity, tags
         FROM persons
         ORDER BY id
         ",
@@ -274,7 +243,7 @@ fn load_people(connection: &Connection) -> Result<Vec<Person>, PersistenceError>
             last_name: row.get(2)?,
             date_of_birth: row.get(3)?,
             date_of_decease: row.get(4)?,
-            grave_id: row.get(5)?,
+            registered_entity: row.get(5)?,
             tags: row.get(6)?,
         })
     })?;
@@ -285,76 +254,82 @@ fn load_people(connection: &Connection) -> Result<Vec<Person>, PersistenceError>
         .collect()
 }
 
-fn insert_graves(
+fn insert_entities(
     transaction: &rusqlite::Transaction<'_>,
-    cemetery: &Cemetery,
+    world: &MapWorld,
 ) -> Result<(), PersistenceError> {
-    let mut statement = transaction.prepare(
-        "
-        INSERT INTO graves (id, x, y, width, height, color, rotation_degrees, gps, tags)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-        ",
-    )?;
-
-    for grave in cemetery.graves().iter().cloned() {
-        let row = GraveRow::from(grave);
-        statement.execute(params![
-            row.id,
-            row.x,
-            row.y,
-            row.width,
-            row.height,
-            row.color,
-            row.rotation_degrees,
-            row.gps,
-            row.tags
-        ])?;
+    for (z_index, object) in world.objects().into_iter().enumerate() {
+        insert_map_object_record(transaction, object, z_index as i64)?;
     }
 
     Ok(())
 }
 
-fn insert_delimiters(
+fn insert_map_object_record(
     transaction: &rusqlite::Transaction<'_>,
-    cemetery: &Cemetery,
+    object: MapObject,
+    z_index: i64,
 ) -> Result<(), PersistenceError> {
-    let mut statement = transaction.prepare(
-        "
-        INSERT INTO delimiters (id, x, y, width, height, color, type, rotation_degrees)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-        ",
+    insert_map_object(
+        transaction,
+        &MapEntityRow::from_object(&object),
+        z_index,
+        object
+            .has_style()
+            .then(|| object.style().as_str().to_owned()),
+        object.gps().map(|gps| gps.to_string()),
+        object.tags_text(),
     )?;
 
-    for delimiter in cemetery.delimiters().iter().copied() {
-        let row = DelimiterRow::from(delimiter);
-        statement.execute(params![
+    Ok(())
+}
+
+fn insert_map_object(
+    transaction: &rusqlite::Transaction<'_>,
+    row: &MapEntityRow,
+    z_index: i64,
+    style: Option<String>,
+    gps: Option<String>,
+    tags: String,
+) -> Result<(), PersistenceError> {
+    transaction.execute(
+        "
+        INSERT INTO map_objects (
+            id, z_index, x, y, width, height, rotation_degrees,
+            color, gps, tags, style
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        ",
+        params![
             row.id,
+            z_index,
             row.x,
             row.y,
             row.width,
             row.height,
+            row.rotation_degrees,
             row.color,
-            row.delimiter_type,
-            row.rotation_degrees
-        ])?;
-    }
+            gps,
+            tags,
+            style
+        ],
+    )?;
 
     Ok(())
 }
 
 fn insert_people(
     transaction: &rusqlite::Transaction<'_>,
-    cemetery: &Cemetery,
+    world: &MapWorld,
 ) -> Result<(), PersistenceError> {
     let mut statement = transaction.prepare(
         "
         INSERT INTO persons (
-            id, first_name, last_name, date_of_birth, date_of_decease, grave_id, tags
+            id, first_name, last_name, date_of_birth, date_of_decease, registered_entity, tags
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
         ",
     )?;
 
-    for person in cemetery.people() {
+    for person in world.people() {
         let row = PersonRow::from(person);
         let date_of_decease =
             (!row.date_of_decease.is_empty()).then_some(row.date_of_decease.as_str());
@@ -364,7 +339,7 @@ fn insert_people(
             row.last_name,
             row.date_of_birth,
             date_of_decease,
-            row.grave_id,
+            row.registered_entity,
             row.tags
         ])?;
     }
@@ -385,16 +360,18 @@ fn initialize_schema(connection: &Connection) -> Result<(), PersistenceError> {
             value TEXT NOT NULL
         );
 
-        CREATE TABLE IF NOT EXISTS graves (
+        CREATE TABLE IF NOT EXISTS map_objects (
             id INTEGER PRIMARY KEY,
+            z_index INTEGER NOT NULL,
             x REAL NOT NULL,
             y REAL NOT NULL,
             width REAL NOT NULL,
             height REAL NOT NULL,
-            color TEXT NOT NULL DEFAULT '#a61f28',
             rotation_degrees REAL NOT NULL DEFAULT 0,
+            color TEXT NOT NULL DEFAULT '#a61f28',
             gps TEXT,
-            tags TEXT NOT NULL DEFAULT ''
+            tags TEXT NOT NULL DEFAULT '',
+            style TEXT
         );
 
         CREATE TABLE IF NOT EXISTS persons (
@@ -403,19 +380,8 @@ fn initialize_schema(connection: &Connection) -> Result<(), PersistenceError> {
             last_name TEXT NOT NULL,
             date_of_birth TEXT NOT NULL,
             date_of_decease TEXT,
-            grave_id INTEGER REFERENCES graves(id) ON DELETE SET NULL,
+            registered_entity INTEGER REFERENCES map_objects(id) ON DELETE SET NULL,
             tags TEXT NOT NULL DEFAULT ''
-        );
-
-        CREATE TABLE IF NOT EXISTS delimiters (
-            id INTEGER PRIMARY KEY,
-            x REAL NOT NULL,
-            y REAL NOT NULL,
-            width REAL NOT NULL,
-            height REAL NOT NULL,
-            color TEXT NOT NULL DEFAULT '#a61f28',
-            type TEXT NOT NULL DEFAULT 'wall',
-            rotation_degrees REAL NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS requiescat_migrations (
@@ -453,63 +419,6 @@ fn initialize_schema(connection: &Connection) -> Result<(), PersistenceError> {
 fn validate_current_schema(connection: &Connection) -> Result<(), PersistenceError> {
     validate_table_columns(connection, "requiescat_metadata", &["key", "value"])?;
     let version = schema_version(connection)?;
-    let grave_columns = if version >= 3 {
-        let columns = &[
-            "id",
-            "x",
-            "y",
-            "width",
-            "height",
-            "color",
-            "rotation_degrees",
-            "gps",
-        ][..];
-        if version >= 4 {
-            &[
-                "id",
-                "x",
-                "y",
-                "width",
-                "height",
-                "color",
-                "rotation_degrees",
-                "gps",
-                "tags",
-            ][..]
-        } else {
-            columns
-        }
-    } else {
-        &["id", "x", "y", "width", "height", "color", "gps"][..]
-    };
-    validate_table_columns(connection, "graves", grave_columns)?;
-    let person_columns = if version >= 4 {
-        &[
-            "id",
-            "first_name",
-            "last_name",
-            "date_of_birth",
-            "date_of_decease",
-            "grave_id",
-            "tags",
-        ][..]
-    } else {
-        &[
-            "id",
-            "first_name",
-            "last_name",
-            "date_of_birth",
-            "date_of_decease",
-            "grave_id",
-        ][..]
-    };
-    validate_table_columns(connection, "persons", person_columns)?;
-    validate_table_columns(
-        connection,
-        "requiescat_migrations",
-        &["version", "applied_at"],
-    )?;
-
     let application = metadata_value(connection, "application")?;
     if application.as_deref() != Some(APPLICATION_ID) {
         return Err(PersistenceError::InvalidData(
@@ -517,88 +426,47 @@ fn validate_current_schema(connection: &Connection) -> Result<(), PersistenceErr
         ));
     }
 
-    if version > CURRENT_SCHEMA_VERSION {
+    if version != CURRENT_SCHEMA_VERSION {
         return Err(PersistenceError::InvalidData(format!(
-            "Unsupported cemetery schema version: {version}"
+            "Unsupported cemetery schema version: {version}; expected {CURRENT_SCHEMA_VERSION}"
         )));
     }
-    if version >= 2 {
-        let delimiter_columns = if version >= 3 {
-            &[
-                "id",
-                "x",
-                "y",
-                "width",
-                "height",
-                "color",
-                "type",
-                "rotation_degrees",
-            ][..]
-        } else {
-            &["id", "x", "y", "width", "height", "color", "type"][..]
-        };
-        validate_table_columns(connection, "delimiters", delimiter_columns)?;
-    }
 
-    Ok(())
-}
-
-fn migrate_schema(connection: &Connection) -> Result<(), PersistenceError> {
-    let application = metadata_value(connection, "application")?;
-    if application.as_deref() != Some(APPLICATION_ID) {
-        return Ok(());
-    }
-
-    let mut version = schema_version(connection)?;
-
-    if version < 2 {
-        connection.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS delimiters (
-                id INTEGER PRIMARY KEY,
-                x REAL NOT NULL,
-                y REAL NOT NULL,
-                width REAL NOT NULL,
-                height REAL NOT NULL,
-                color TEXT NOT NULL DEFAULT '#a61f28',
-                type TEXT NOT NULL DEFAULT 'wall'
-            );
-            INSERT OR IGNORE INTO requiescat_migrations (version) VALUES (2);
-            UPDATE requiescat_metadata SET value = '2' WHERE key = 'schema_version';
-            ",
-        )?;
-        version = 2;
-    }
-
-    if version < 3 {
-        connection.execute_batch(
-            "
-            ALTER TABLE graves ADD COLUMN rotation_degrees REAL NOT NULL DEFAULT 0;
-            ALTER TABLE delimiters ADD COLUMN rotation_degrees REAL NOT NULL DEFAULT 0;
-            INSERT OR IGNORE INTO requiescat_migrations (version) VALUES (3);
-            UPDATE requiescat_metadata SET value = '3' WHERE key = 'schema_version';
-            ",
-        )?;
-        version = 3;
-    }
-
-    if version < 4 {
-        connection.execute_batch(
-            "
-            ALTER TABLE graves ADD COLUMN tags TEXT NOT NULL DEFAULT '';
-            ALTER TABLE persons ADD COLUMN tags TEXT NOT NULL DEFAULT '';
-            INSERT OR IGNORE INTO requiescat_migrations (version) VALUES (4);
-            UPDATE requiescat_metadata SET value = '4' WHERE key = 'schema_version';
-            ",
-        )?;
-        version = 4;
-    }
-
-    if version > CURRENT_SCHEMA_VERSION {
-        return Err(PersistenceError::InvalidData(format!(
-            "Unsupported cemetery schema version: {version}"
-        )));
-    }
+    validate_table_columns(
+        connection,
+        "map_objects",
+        &[
+            "id",
+            "z_index",
+            "x",
+            "y",
+            "width",
+            "height",
+            "rotation_degrees",
+            "color",
+            "gps",
+            "tags",
+            "style",
+        ],
+    )?;
+    validate_table_columns(
+        connection,
+        "persons",
+        &[
+            "id",
+            "first_name",
+            "last_name",
+            "date_of_birth",
+            "date_of_decease",
+            "registered_entity",
+            "tags",
+        ],
+    )?;
+    validate_table_columns(
+        connection,
+        "requiescat_migrations",
+        &["version", "applied_at"],
+    )?;
 
     Ok(())
 }
@@ -665,7 +533,7 @@ fn table_columns(connection: &Connection, table: &str) -> Result<Vec<String>, Pe
 }
 
 #[derive(Debug, Clone)]
-struct GraveRow {
+struct MapEntityRow {
     id: i64,
     x: f32,
     y: f32,
@@ -673,20 +541,14 @@ struct GraveRow {
     height: f32,
     color: String,
     rotation_degrees: f32,
-    gps: Option<String>,
-    tags: String,
 }
 
 #[derive(Debug, Clone)]
-struct DelimiterRow {
-    id: i64,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    color: String,
-    delimiter_type: String,
-    rotation_degrees: f32,
+struct MapObjectRow {
+    entity: MapEntityRow,
+    gps: Option<String>,
+    tags: String,
+    style: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -696,101 +558,94 @@ struct PersonRow {
     last_name: String,
     date_of_birth: String,
     date_of_decease: String,
-    grave_id: Option<i64>,
+    registered_entity: Option<i64>,
     tags: String,
 }
 
-impl From<Delimiter> for DelimiterRow {
-    fn from(delimiter: Delimiter) -> Self {
-        let rectangle = delimiter.rectangle();
-        let top_left = rectangle.top_left();
-        let size = rectangle.size();
-
-        Self {
-            id: delimiter.id().value(),
-            x: top_left.x,
-            y: top_left.y,
-            width: size.width,
-            height: size.height,
-            color: delimiter.color().to_hex(),
-            delimiter_type: delimiter.delimiter_type().as_str().to_owned(),
-            rotation_degrees: delimiter.rotation_degrees(),
-        }
-    }
-}
-
-impl TryFrom<DelimiterRow> for Delimiter {
+impl TryFrom<MapObjectRow> for MapObject {
     type Error = PersistenceError;
 
-    fn try_from(row: DelimiterRow) -> Result<Self, Self::Error> {
-        let delimiter_type = row.delimiter_type.parse::<DelimiterType>().map_err(|_| {
-            PersistenceError::InvalidData(format!(
-                "Delimiter {} has invalid type: {}",
-                row.id, row.delimiter_type
-            ))
-        })?;
-
-        Ok(Delimiter::with_color_and_type(
-            DelimiterId::new(row.id),
-            GraveRectangle::from_top_left_size(
-                Point::new(row.x, row.y),
-                Size::new(row.width, row.height),
-            ),
-            GraveColor::from_hex(&row.color).unwrap_or_default(),
-            row.rotation_degrees,
-            delimiter_type,
-        ))
-    }
-}
-
-impl From<Grave> for GraveRow {
-    fn from(grave: Grave) -> Self {
-        let rectangle = grave.rectangle();
-        let top_left = rectangle.top_left();
-        let size = rectangle.size();
-
-        Self {
-            id: grave.id().value(),
-            x: top_left.x,
-            y: top_left.y,
-            width: size.width,
-            height: size.height,
-            color: grave.color().to_hex(),
-            rotation_degrees: grave.rotation_degrees(),
-            gps: grave.gps().map(|gps| gps.to_string()),
-            tags: grave.tags_text(),
-        }
-    }
-}
-
-impl TryFrom<GraveRow> for Grave {
-    type Error = PersistenceError;
-
-    fn try_from(row: GraveRow) -> Result<Self, Self::Error> {
+    fn try_from(row: MapObjectRow) -> Result<Self, Self::Error> {
         let gps = row
             .gps
             .filter(|value| !value.trim().is_empty())
             .map(|value| {
-                GraveGps::parse(&value).map_err(|_| {
+                MapObjectGps::parse(&value).map_err(|_| {
                     PersistenceError::InvalidData(format!(
-                        "Grave {} has invalid GPS coordinates: {}",
-                        row.id, value
+                        "MapObject {} has invalid GPS coordinates: {}",
+                        row.entity.id, value
+                    ))
+                })
+            })
+            .transpose()?;
+        let style = row
+            .style
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| {
+                value.parse::<MapObjectStyle>().map_err(|_| {
+                    PersistenceError::InvalidData(format!(
+                        "MapObject {} has invalid style: {}",
+                        row.entity.id, value
                     ))
                 })
             })
             .transpose()?;
 
-        Ok(Grave::from_parts(
-            GraveId::new(row.id),
-            GraveRectangle::from_top_left_size(
-                Point::new(row.x, row.y),
-                Size::new(row.width, row.height),
-            ),
-            GraveColor::from_hex(&row.color).unwrap_or_default(),
-            row.rotation_degrees,
+        Ok(MapObject::from_parts(
+            row.entity.id(),
+            row.entity.rectangle(),
+            row.entity.color(),
+            row.entity.rotation_degrees,
             gps,
             Tags::parse(&row.tags),
+            style,
         ))
+    }
+}
+
+impl MapEntityRow {
+    fn from_object(object: &MapObject) -> Self {
+        Self::new(
+            object.id(),
+            object.rectangle(),
+            object.color(),
+            object.rotation_degrees(),
+        )
+    }
+
+    fn new(
+        id: EntityId,
+        rectangle: MapObjectRectangle,
+        color: MapObjectColor,
+        rotation_degrees: f32,
+    ) -> Self {
+        let top_left = rectangle.top_left();
+        let size = rectangle.size();
+
+        Self {
+            id: id.value(),
+            x: top_left.x,
+            y: top_left.y,
+            width: size.width,
+            height: size.height,
+            color: color.to_hex(),
+            rotation_degrees,
+        }
+    }
+
+    fn id(&self) -> EntityId {
+        EntityId::new(self.id)
+    }
+
+    fn rectangle(&self) -> MapObjectRectangle {
+        MapObjectRectangle::from_top_left_size(
+            Point::new(self.x, self.y),
+            Size::new(self.width, self.height),
+        )
+    }
+
+    fn color(&self) -> MapObjectColor {
+        MapObjectColor::from_hex(&self.color).unwrap_or_default()
     }
 }
 
@@ -802,7 +657,7 @@ impl From<&Person> for PersonRow {
             last_name: person.last_name().to_owned(),
             date_of_birth: person.date_of_birth().to_owned(),
             date_of_decease: person.date_of_decease_text().to_owned(),
-            grave_id: person.grave_id().map(GraveId::value),
+            registered_entity: person.registered_entity().map(EntityId::value),
             tags: person.tags_text(),
         }
     }
@@ -835,7 +690,7 @@ impl TryFrom<PersonRow> for Person {
             row.last_name,
             date_of_birth,
             date_of_decease,
-            row.grave_id.map(GraveId::new),
+            row.registered_entity.map(EntityId::new),
             Tags::parse(&row.tags),
         ))
     }
@@ -1100,7 +955,7 @@ mod tests {
                     last_name TEXT NOT NULL,
                     date_of_birth TEXT NOT NULL,
                     date_of_decease TEXT,
-                    grave_id INTEGER REFERENCES graves(id) ON DELETE SET NULL
+                    registered_entity INTEGER REFERENCES graves(id) ON DELETE SET NULL
                 );
                 ",
             )
@@ -1112,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn database_missing_current_grave_columns_is_rejected() {
+    fn database_missing_current_registration_columns_is_rejected() {
         let path = std::env::temp_dir().join(format!(
             "requiescat-missing-grave-columns-test-{}.sqlite",
             std::process::id()
@@ -1141,7 +996,7 @@ mod tests {
                     last_name TEXT NOT NULL,
                     date_of_birth TEXT NOT NULL,
                     date_of_decease TEXT,
-                    grave_id INTEGER REFERENCES graves(id) ON DELETE SET NULL
+                    registered_entity INTEGER REFERENCES graves(id) ON DELETE SET NULL
                 );
                 CREATE TABLE requiescat_migrations (
                     version INTEGER PRIMARY KEY,
@@ -1158,7 +1013,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_persisted_grave_gps_is_rejected() {
+    fn invalid_persisted_map_object_gps_is_rejected() {
         let path = std::env::temp_dir().join(format!(
             "requiescat-invalid-gps-test-{}.sqlite",
             std::process::id()
@@ -1166,12 +1021,16 @@ mod tests {
         let connection = Connection::open(&path).unwrap();
         initialize_schema(&connection).unwrap();
         connection
-            .execute(
+            .execute_batch(
                 "
-                INSERT INTO graves (id, x, y, width, height, color, gps)
-                VALUES (1, 0.0, 0.0, 10.0, 20.0, '#a61f28', '91° 0′ 0″ N, 0° 0′ 0″ W')
+                INSERT INTO map_objects (
+                    id, z_index, x, y, width, height, rotation_degrees,
+                    color, gps, tags, style
+                ) VALUES (
+                    1, 0, 0.0, 0.0, 10.0, 20.0, 0.0,
+                    '#a61f28', '91° 0′ 0″ N, 0° 0′ 0″ W', '', NULL
+                );
                 ",
-                [],
             )
             .unwrap();
         drop(connection);
@@ -1226,30 +1085,32 @@ mod tests {
             "requiescat-round-trip-{}.sqlite",
             std::process::id()
         ));
-        let mut cemetery = Cemetery::default();
-        let grave_color = GraveColor::from_rgb8(50, 123, 171);
-        let grave_id = cemetery.add_grave_with_color(
-            GraveRectangle::from_top_left_size(Point::new(12.0, 24.0), Size::new(40.0, 80.0)),
-            grave_color,
+        let mut cemetery = MapWorld::default();
+        let registration_color = MapObjectColor::from_rgb8(50, 123, 171);
+        let registered_entity = cemetery.spawn_registration_object(
+            MapObjectRectangle::from_top_left_size(Point::new(12.0, 24.0), Size::new(40.0, 80.0)),
+            registration_color,
         );
-        let grave_gps = GraveGps::parse("51° 30′ 26.64″ N, 0° 7′ 40.08″ W").unwrap();
-        cemetery.update_grave(grave_id, |grave| grave.with_gps(Some(grave_gps)));
-        cemetery.update_grave(grave_id, |grave| {
+        let map_object_gps = MapObjectGps::parse("51° 30′ 26.64″ N, 0° 7′ 40.08″ W").unwrap();
+        cemetery.update_registration_object(registered_entity, |grave| {
+            grave.with_gps(Some(map_object_gps))
+        });
+        cemetery.update_registration_object(registered_entity, |grave| {
             grave.with_tags(Tags::parse("family plot, row three"))
         });
-        cemetery.update_grave(grave_id, |grave| grave.with_rotation(45.0));
-        let delimiter_id = cemetery.add_delimiter_with_color_and_type(
-            GraveRectangle::from_top_left_size(Point::new(2.0, 4.0), Size::new(200.0, 20.0)),
-            GraveColor::from_rgb8(71, 141, 86),
-            DelimiterType::Road,
+        cemetery.rotate_entity(registered_entity, 45.0);
+        let styled_entity = cemetery.spawn_styled_object(
+            MapObjectRectangle::from_top_left_size(Point::new(2.0, 4.0), Size::new(200.0, 20.0)),
+            MapObjectColor::from_rgb8(71, 141, 86),
+            MapObjectStyle::Road,
         );
-        cemetery.rotate_delimiter(delimiter_id, 90.0);
+        cemetery.rotate_entity(styled_entity, 90.0);
         cemetery.create_person_with_details(
             "Ada".to_owned(),
             "Lovelace".to_owned(),
             PersonDate::parse("10-12-1815").unwrap(),
             Some(PersonDate::parse("27-11-1852").unwrap()),
-            Some(grave_id),
+            Some(registered_entity),
             Tags::parse("mathematician, first programmer"),
         );
 
@@ -1257,35 +1118,49 @@ mod tests {
         repository.save(&cemetery).unwrap();
         let mut loaded = repository.load().unwrap();
 
-        assert_eq!(loaded.graves().len(), 1);
-        assert_eq!(loaded.grave(grave_id).map(Grave::color), Some(grave_color));
+        assert_eq!(loaded.registration_objects().len(), 1);
         assert_eq!(
-            loaded.grave(grave_id).map(Grave::gps),
-            Some(Some(grave_gps))
+            loaded
+                .registration_object(registered_entity)
+                .map(|grave| grave.color()),
+            Some(registration_color)
         );
         assert_eq!(
-            loaded.grave(grave_id).map(Grave::rotation_degrees),
+            loaded
+                .registration_object(registered_entity)
+                .map(|grave| grave.gps()),
+            Some(Some(map_object_gps))
+        );
+        assert_eq!(
+            loaded
+                .registration_object(registered_entity)
+                .map(|grave| grave.rotation_degrees()),
             Some(45.0)
         );
         assert_eq!(
-            loaded.grave(grave_id).map(Grave::tags_text),
+            loaded
+                .registration_object(registered_entity)
+                .map(|grave| grave.tags_text()),
             Some("family plot, row three".to_owned())
         );
         assert_eq!(loaded.search_people("").len(), 1);
-        assert_eq!(loaded.search_people("Ada")[0].grave_id(), Some(grave_id));
-        assert_eq!(loaded.search_people("first programmer").len(), 1);
-        assert_eq!(loaded.delimiters().len(), 1);
-        assert_eq!(loaded.delimiters()[0].delimiter_type(), DelimiterType::Road);
-        assert_eq!(loaded.delimiters()[0].rotation_degrees(), 90.0);
         assert_eq!(
-            loaded.add_grave_with_color(
-                GraveRectangle::from_top_left_size(
+            loaded.search_people("Ada")[0].registered_entity(),
+            Some(registered_entity)
+        );
+        assert_eq!(loaded.search_people("first programmer").len(), 1);
+        assert_eq!(loaded.styled_objects().len(), 1);
+        assert_eq!(loaded.styled_objects()[0].style(), MapObjectStyle::Road);
+        assert_eq!(loaded.styled_objects()[0].rotation_degrees(), 90.0);
+        assert_eq!(
+            loaded.spawn_registration_object(
+                MapObjectRectangle::from_top_left_size(
                     Point::new(100.0, 100.0),
                     Size::new(20.0, 40.0),
                 ),
-                GraveColor::default(),
+                MapObjectColor::default(),
             ),
-            GraveId::new(2)
+            EntityId::new(3)
         );
         assert_eq!(
             loaded.create_person_with_details(

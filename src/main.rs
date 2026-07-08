@@ -9,7 +9,7 @@ use iced::{
 };
 use requiescat::export::pdf::{PdfExportOptions, export_cemetery_map};
 use requiescat::localization::{Language, Localizer, MessageId};
-use requiescat::models::{Cemetery, PersonId};
+use requiescat::models::{MapWorld, PersonId};
 use requiescat::persistence::{
     CemeteryFile, CemeteryLibrary, PersistenceError, SqliteCemeteryRepository,
 };
@@ -36,7 +36,7 @@ fn main() -> iced::Result {
 enum Message {
     MainWindowOpened(window::Id),
     PersonDirectoryOpened(window::Id),
-    GraveDirectoryOpened(window::Id),
+    RegistrationDirectoryOpened(window::Id),
     PersonDetailsOpened(window::Id, PersonId),
     NewPersonWindowOpened(window::Id),
     WindowClosed(window::Id),
@@ -45,8 +45,8 @@ enum Message {
     ToggleAppMenu(AppMenu),
     NewPerson,
     OpenPersonDirectory,
-    OpenGraveDirectory,
-    DuplicateLastGrave,
+    OpenRegistrationDirectory,
+    DuplicateLastRegistrationObject,
     ExportActiveCemetery,
     ExportActiveCemeteryPdf,
     StartMenu(StartMenuMessage),
@@ -77,7 +77,7 @@ enum AppMenu {
 enum WindowKind {
     Main,
     PersonDirectory,
-    GraveDirectory,
+    RegistrationDirectory,
     NewPerson,
     PersonDetails(PersonId),
     Unknown,
@@ -87,7 +87,7 @@ enum WindowKind {
 struct OpenWindows {
     main: Option<window::Id>,
     person_directory: Option<window::Id>,
-    grave_directory: Option<window::Id>,
+    registration_directory: Option<window::Id>,
     person_details: Vec<(window::Id, PersonId)>,
     new_person: Option<window::Id>,
 }
@@ -108,7 +108,10 @@ impl OpenWindows {
         [
             (self.main, WindowKind::Main),
             (self.person_directory, WindowKind::PersonDirectory),
-            (self.grave_directory, WindowKind::GraveDirectory),
+            (
+                self.registration_directory,
+                WindowKind::RegistrationDirectory,
+            ),
             (self.new_person, WindowKind::NewPerson),
         ]
         .into_iter()
@@ -157,7 +160,7 @@ impl OpenWindows {
     fn without_window(&self, id: window::Id) -> Self {
         Self {
             person_directory: self.person_directory.filter(|window| *window != id),
-            grave_directory: self.grave_directory.filter(|window| *window != id),
+            registration_directory: self.registration_directory.filter(|window| *window != id),
             new_person: self.new_person.filter(|window| *window != id),
             person_details: self
                 .person_details
@@ -191,7 +194,7 @@ impl SaveState {
 }
 
 #[derive(Debug, Clone, Default)]
-struct CemeterySession {
+struct WorkspaceSession {
     active_database: Option<PathBuf>,
     save_state: SaveState,
     save_revision: u64,
@@ -201,11 +204,11 @@ struct CemeterySession {
 
 struct SaveRequest {
     path: PathBuf,
-    cemetery: Cemetery,
+    cemetery: MapWorld,
     revision: u64,
 }
 
-impl CemeterySession {
+impl WorkspaceSession {
     fn open(database: PathBuf) -> Self {
         Self {
             active_database: Some(database),
@@ -242,7 +245,7 @@ impl CemeterySession {
         }
     }
 
-    fn save_now(&self, cemetery: &Cemetery) -> (Self, bool) {
+    fn save_now(&self, cemetery: &MapWorld) -> (Self, bool) {
         let Some(path) = self.active_database.clone() else {
             return (self.clone(), false);
         };
@@ -267,7 +270,7 @@ impl CemeterySession {
         }
     }
 
-    fn begin_background_save(&self, cemetery: &Cemetery) -> Option<(Self, SaveRequest)> {
+    fn begin_background_save(&self, cemetery: &MapWorld) -> Option<(Self, SaveRequest)> {
         if self.save_in_flight || self.save_revision == self.saved_revision {
             return None;
         }
@@ -378,7 +381,7 @@ struct Requiescat {
     library: Option<CemeteryLibrary>,
     cemeteries: Vec<CemeteryFile>,
     selected_cemetery: Option<PathBuf>,
-    session: CemeterySession,
+    session: WorkspaceSession,
     show_cemeteries: bool,
     show_create_cemetery: bool,
     new_cemetery_name: String,
@@ -424,7 +427,7 @@ impl Requiescat {
                 library,
                 cemeteries,
                 selected_cemetery: None,
-                session: CemeterySession::default(),
+                session: WorkspaceSession::default(),
                 show_cemeteries: false,
                 show_create_cemetery: false,
                 new_cemetery_name: String::new(),
@@ -444,8 +447,8 @@ impl Requiescat {
             Message::PersonDirectoryOpened(id) => {
                 self.windows.person_directory = Some(id);
             }
-            Message::GraveDirectoryOpened(id) => {
-                self.windows.grave_directory = Some(id);
+            Message::RegistrationDirectoryOpened(id) => {
+                self.windows.registration_directory = Some(id);
             }
             Message::PersonDetailsOpened(id, person_id) => {
                 self.windows = self.windows.with_person_details(id, person_id);
@@ -461,8 +464,8 @@ impl Requiescat {
                     return iced::exit();
                 }
 
-                if self.windows.grave_directory == Some(id) {
-                    self.editor.clear_grave_search();
+                if self.windows.registration_directory == Some(id) {
+                    self.editor.clear_registration_search();
                 }
 
                 self.windows = self.windows.without_window(id);
@@ -481,12 +484,12 @@ impl Requiescat {
                 }
 
                 if is_command_shortcut(&event, 'g') {
-                    return self.open_grave_directory();
+                    return self.open_registration_directory();
                 }
 
                 if is_command_shortcut(&event, 'd') {
                     return self.update(Message::Editor(
-                        MapEditorMessage::DuplicateLastGraveAtCursor,
+                        MapEditorMessage::DuplicateLastRegistrationObjectAtCursor,
                     ));
                 }
             }
@@ -509,13 +512,13 @@ impl Requiescat {
             Message::OpenPersonDirectory => {
                 return self.run_map_editor_menu_action(Self::open_person_directory);
             }
-            Message::OpenGraveDirectory => {
-                return self.run_map_editor_menu_action(Self::open_grave_directory);
+            Message::OpenRegistrationDirectory => {
+                return self.run_map_editor_menu_action(Self::open_registration_directory);
             }
-            Message::DuplicateLastGrave => {
+            Message::DuplicateLastRegistrationObject => {
                 return self.run_map_editor_menu_action(|app| {
                     app.update(Message::Editor(
-                        MapEditorMessage::DuplicateLastGraveAtCursor,
+                        MapEditorMessage::DuplicateLastRegistrationObjectAtCursor,
                     ))
                 });
             }
@@ -591,9 +594,9 @@ impl Requiescat {
                 .editor
                 .person_directory_view(&self.localizer)
                 .map(Message::Editor),
-            WindowKind::GraveDirectory => self
+            WindowKind::RegistrationDirectory => self
                 .editor
-                .grave_directory_view(&self.localizer)
+                .registration_directory_view(&self.localizer)
                 .map(Message::Editor),
             WindowKind::NewPerson => self
                 .editor
@@ -612,7 +615,9 @@ impl Requiescat {
     fn title(&self, window: window::Id) -> String {
         match self.windows.kind(window) {
             WindowKind::PersonDirectory => self.localizer.text(MessageId::PersonDirectoryTitle),
-            WindowKind::GraveDirectory => self.localizer.text(MessageId::GraveDirectoryTitle),
+            WindowKind::RegistrationDirectory => {
+                self.localizer.text(MessageId::GraveDirectoryTitle)
+            }
             WindowKind::NewPerson => self.localizer.text(MessageId::NewPersonTitle),
             WindowKind::PersonDetails(_) => self.localizer.text(MessageId::PersonDetailsTitle),
             WindowKind::Main if self.main_screen == MainScreen::MapEditor => {
@@ -772,8 +777,8 @@ impl Requiescat {
         ];
         let edit_actions: &[(MessageId, Message, bool)] = &[(
             MessageId::AppMenuDuplicateLastGrave,
-            Message::DuplicateLastGrave,
-            self.editor.can_duplicate_last_grave(),
+            Message::DuplicateLastRegistrationObject,
+            self.editor.can_duplicate_last_registration_object(),
         )];
         const VIEW_ACTIONS: &[(MessageId, Message, bool)] = &[
             (
@@ -783,7 +788,7 @@ impl Requiescat {
             ),
             (
                 MessageId::AppMenuGraveDirectory,
-                Message::OpenGraveDirectory,
+                Message::OpenRegistrationDirectory,
                 true,
             ),
         ];
@@ -863,8 +868,8 @@ impl Requiescat {
         open.map(Message::PersonDirectoryOpened)
     }
 
-    fn open_grave_directory(&mut self) -> Task<Message> {
-        if let Some(id) = self.windows.grave_directory {
+    fn open_registration_directory(&mut self) -> Task<Message> {
+        if let Some(id) = self.windows.registration_directory {
             return window::gain_focus(id);
         }
 
@@ -875,9 +880,9 @@ impl Requiescat {
             ..Default::default()
         });
 
-        self.windows.grave_directory = Some(id);
+        self.windows.registration_directory = Some(id);
 
-        open.map(Message::GraveDirectoryOpened)
+        open.map(Message::RegistrationDirectoryOpened)
     }
 
     fn open_person_details(&mut self, person_id: PersonId) -> Task<Message> {
@@ -1006,8 +1011,8 @@ impl Requiescat {
 
         match SqliteCemeteryRepository::new(path.clone()).load() {
             Ok(cemetery) => {
-                self.editor = MapEditor::from_cemetery(cemetery);
-                self.session = CemeterySession::open(path);
+                self.editor = MapEditor::from_map_world(cemetery);
+                self.session = WorkspaceSession::open(path);
                 self.main_screen = MainScreen::MapEditor;
                 self.status = None;
 
@@ -1089,11 +1094,11 @@ impl Requiescat {
             empty_message: self.localizer.text(MessageId::EmptyPdfMap),
             footer: self.localizer.count(
                 MessageId::PdfExportFooter,
-                self.editor.cemetery().graves().len(),
+                self.editor.map_world().registration_objects().len(),
             ),
         };
 
-        self.status = match export_cemetery_map(self.editor.cemetery(), &destination, &options) {
+        self.status = match export_cemetery_map(self.editor.map_world(), &destination, &options) {
             Ok(()) => Some(AppStatus::CemeteryPdfExported),
             Err(error) => Some(AppStatus::CouldNotExportCemeteryPdf(error.to_string())),
         };
@@ -1157,7 +1162,7 @@ impl Requiescat {
     }
 
     fn save_active_cemetery(&mut self) -> bool {
-        let (session, saved) = self.session.save_now(self.editor.cemetery());
+        let (session, saved) = self.session.save_now(self.editor.map_world());
         self.session = session;
         saved
     }
@@ -1177,7 +1182,7 @@ impl Requiescat {
     }
 
     fn save_active_cemetery_in_background(&mut self) -> Task<Message> {
-        let Some((session, request)) = self.session.begin_background_save(self.editor.cemetery())
+        let Some((session, request)) = self.session.begin_background_save(self.editor.map_world())
         else {
             return Task::none();
         };
@@ -1193,7 +1198,7 @@ impl Requiescat {
     }
 }
 
-async fn save_cemetery_snapshot(path: PathBuf, cemetery: Cemetery) -> Result<(), String> {
+async fn save_cemetery_snapshot(path: PathBuf, cemetery: MapWorld) -> Result<(), String> {
     let repository = SqliteCemeteryRepository::new(path);
     repository
         .save(&cemetery)

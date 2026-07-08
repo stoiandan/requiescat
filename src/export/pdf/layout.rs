@@ -1,6 +1,6 @@
 use iced::{Point, Size};
 
-use crate::models::Cemetery;
+use crate::models::MapWorld;
 
 const A0_LANDSCAPE_WIDTH: f32 = 3370.39;
 const A0_LANDSCAPE_HEIGHT: f32 = 2383.94;
@@ -43,23 +43,23 @@ impl PageLayout {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct CemeteryBounds {
+pub(super) struct MapBounds {
     pub(super) min: Point,
     pub(super) max: Point,
 }
 
-impl CemeteryBounds {
-    pub(super) fn from_cemetery(cemetery: &Cemetery) -> Option<Self> {
+impl MapBounds {
+    pub(super) fn from_map_world(cemetery: &MapWorld) -> Option<Self> {
         let mut points = cemetery
-            .graves()
-            .iter()
+            .registration_objects()
+            .into_iter()
             .flat_map(|grave| {
                 grave
                     .rectangle()
                     .corners_rotated(grave.rotation_degrees())
                     .into_iter()
             })
-            .chain(cemetery.delimiters().iter().flat_map(|delimiter| {
+            .chain(cemetery.styled_objects().into_iter().flat_map(|delimiter| {
                 delimiter
                     .rectangle()
                     .corners_rotated(delimiter.rotation_degrees())
@@ -105,14 +105,14 @@ impl CemeteryBounds {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct MapTransform {
-    bounds: CemeteryBounds,
+    bounds: MapBounds,
     scale: f32,
     left: f32,
     top: f32,
 }
 
 impl MapTransform {
-    pub(super) fn new(bounds: CemeteryBounds, layout: PageLayout) -> Self {
+    pub(super) fn new(bounds: MapBounds, layout: PageLayout) -> Self {
         let frame_width = layout.map_width();
         let frame_height = layout.map_height();
         let scale = (frame_width / bounds.width()).min(frame_height / bounds.height());

@@ -1,4 +1,4 @@
-use super::{GraveId, PersonDate, PersonId, Tags};
+use super::{EntityId, PersonDate, PersonId, Tags};
 
 #[derive(Debug, Clone)]
 pub struct Person {
@@ -7,7 +7,7 @@ pub struct Person {
     last_name: String,
     date_of_birth: PersonDate,
     date_of_decease: Option<PersonDate>,
-    grave_id: Option<GraveId>,
+    registered_entity: Option<EntityId>,
     tags: Tags,
 }
 
@@ -18,7 +18,7 @@ impl Person {
         last_name: String,
         date_of_birth: PersonDate,
         date_of_decease: Option<PersonDate>,
-        grave_id: Option<GraveId>,
+        registered_entity: Option<EntityId>,
         tags: Tags,
     ) -> Self {
         Self {
@@ -27,7 +27,7 @@ impl Person {
             last_name,
             date_of_birth,
             date_of_decease,
-            grave_id,
+            registered_entity,
             tags,
         }
     }
@@ -55,8 +55,8 @@ impl Person {
             .unwrap_or_default()
     }
 
-    pub fn grave_id(&self) -> Option<GraveId> {
-        self.grave_id
+    pub fn registered_entity(&self) -> Option<EntityId> {
+        self.registered_entity
     }
 
     pub fn tags(&self) -> &Tags {
@@ -92,13 +92,13 @@ impl Person {
         self
     }
 
-    pub fn assigned_to_grave(mut self, grave_id: GraveId) -> Self {
-        self.grave_id = Some(grave_id);
+    pub fn registered_to_entity(mut self, entity_id: EntityId) -> Self {
+        self.registered_entity = Some(entity_id);
         self
     }
 
-    pub fn unassigned_from_grave(mut self) -> Self {
-        self.grave_id = None;
+    pub fn unregistered_from_entity(mut self) -> Self {
+        self.registered_entity = None;
         self
     }
 
@@ -172,13 +172,13 @@ mod tests {
             None,
             Tags::default(),
         );
-        let grave_id = GraveId::new(7);
+        let registration_entity = EntityId::new(7);
 
-        let assigned = person.clone().assigned_to_grave(grave_id);
-        let unassigned = assigned.clone().unassigned_from_grave();
+        let assigned = person.clone().registered_to_entity(registration_entity);
+        let unassigned = assigned.clone().unregistered_from_entity();
 
-        assert_eq!(person.grave_id(), None);
-        assert_eq!(assigned.grave_id(), Some(grave_id));
-        assert_eq!(unassigned.grave_id(), None);
+        assert_eq!(person.registered_entity(), None);
+        assert_eq!(assigned.registered_entity(), Some(registration_entity));
+        assert_eq!(unassigned.registered_entity(), None);
     }
 }

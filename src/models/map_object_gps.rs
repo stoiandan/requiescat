@@ -1,7 +1,7 @@
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GraveGps {
+pub struct MapObjectGps {
     latitude: DmsCoordinate,
     longitude: DmsCoordinate,
 }
@@ -23,23 +23,25 @@ enum Direction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraveGpsParseError {
+pub enum MapObjectGpsParseError {
     Format,
     Latitude,
     Longitude,
 }
 
-impl GraveGps {
-    pub fn parse(value: &str) -> Result<Self, GraveGpsParseError> {
-        let (latitude, longitude) = value.split_once(',').ok_or(GraveGpsParseError::Format)?;
+impl MapObjectGps {
+    pub fn parse(value: &str) -> Result<Self, MapObjectGpsParseError> {
+        let (latitude, longitude) = value
+            .split_once(',')
+            .ok_or(MapObjectGpsParseError::Format)?;
         Self::parse_parts(latitude, longitude)
     }
 
-    pub fn parse_parts(latitude: &str, longitude: &str) -> Result<Self, GraveGpsParseError> {
+    pub fn parse_parts(latitude: &str, longitude: &str) -> Result<Self, MapObjectGpsParseError> {
         let latitude = DmsCoordinate::parse(latitude, CoordinateAxis::Latitude)
-            .map_err(|_| GraveGpsParseError::Latitude)?;
+            .map_err(|_| MapObjectGpsParseError::Latitude)?;
         let longitude = DmsCoordinate::parse(longitude, CoordinateAxis::Longitude)
-            .map_err(|_| GraveGpsParseError::Longitude)?;
+            .map_err(|_| MapObjectGpsParseError::Longitude)?;
 
         Ok(Self {
             latitude,
@@ -56,7 +58,7 @@ impl GraveGps {
     }
 }
 
-impl fmt::Display for GraveGps {
+impl fmt::Display for MapObjectGps {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}, {}", self.latitude, self.longitude)
     }
@@ -86,22 +88,22 @@ impl CoordinateAxis {
 }
 
 impl DmsCoordinate {
-    fn parse(value: &str, axis: CoordinateAxis) -> Result<Self, GraveGpsParseError> {
+    fn parse(value: &str, axis: CoordinateAxis) -> Result<Self, MapObjectGpsParseError> {
         let tokens = coordinate_tokens(value);
         if tokens.len() != 4 {
-            return Err(GraveGpsParseError::Format);
+            return Err(MapObjectGpsParseError::Format);
         }
 
         let degrees = tokens[0]
             .parse::<u16>()
-            .map_err(|_| GraveGpsParseError::Format)?;
+            .map_err(|_| MapObjectGpsParseError::Format)?;
         let minutes = tokens[1]
             .parse::<u8>()
-            .map_err(|_| GraveGpsParseError::Format)?;
+            .map_err(|_| MapObjectGpsParseError::Format)?;
         let seconds = tokens[2]
             .parse::<f32>()
-            .map_err(|_| GraveGpsParseError::Format)?;
-        let direction = Direction::parse(&tokens[3]).ok_or(GraveGpsParseError::Format)?;
+            .map_err(|_| MapObjectGpsParseError::Format)?;
+        let direction = Direction::parse(&tokens[3]).ok_or(MapObjectGpsParseError::Format)?;
 
         if !axis.accepts(direction)
             || degrees > axis.max_degrees()
@@ -109,7 +111,7 @@ impl DmsCoordinate {
             || !(0.0..60.0).contains(&seconds)
             || (degrees == axis.max_degrees() && (minutes != 0 || seconds != 0.0))
         {
-            return Err(GraveGpsParseError::Format);
+            return Err(MapObjectGpsParseError::Format);
         }
 
         Ok(Self {
@@ -190,14 +192,14 @@ mod tests {
 
     #[test]
     fn parses_dms_coordinates() {
-        let gps = GraveGps::parse("51° 30′ 26.64″ N, 0° 7′ 40.08″ W").unwrap();
+        let gps = MapObjectGps::parse("51° 30′ 26.64″ N, 0° 7′ 40.08″ W").unwrap();
 
         assert_eq!(gps.to_string(), "51° 30′ 26.64″ N, 0° 7′ 40.08″ W");
     }
 
     #[test]
     fn accepts_ascii_dms_separators() {
-        let gps = GraveGps::parse("51 30 26.64 N, 0 7 40.08 W").unwrap();
+        let gps = MapObjectGps::parse("51 30 26.64 N, 0 7 40.08 W").unwrap();
 
         assert_eq!(gps.to_string(), "51° 30′ 26.64″ N, 0° 7′ 40.08″ W");
     }
@@ -205,33 +207,33 @@ mod tests {
     #[test]
     fn rejects_invalid_dms_coordinates() {
         assert_eq!(
-            GraveGps::parse("91° 0′ 0″ N, 0° 0′ 0″ W"),
-            Err(GraveGpsParseError::Latitude)
+            MapObjectGps::parse("91° 0′ 0″ N, 0° 0′ 0″ W"),
+            Err(MapObjectGpsParseError::Latitude)
         );
         assert_eq!(
-            GraveGps::parse("51° 60′ 0″ N, 0° 0′ 0″ W"),
-            Err(GraveGpsParseError::Latitude)
+            MapObjectGps::parse("51° 60′ 0″ N, 0° 0′ 0″ W"),
+            Err(MapObjectGpsParseError::Latitude)
         );
         assert_eq!(
-            GraveGps::parse("51° 0′ 0″ E, 0° 0′ 0″ W"),
-            Err(GraveGpsParseError::Latitude)
+            MapObjectGps::parse("51° 0′ 0″ E, 0° 0′ 0″ W"),
+            Err(MapObjectGpsParseError::Latitude)
         );
         assert_eq!(
-            GraveGps::parse("51° 0′ 0″ N"),
-            Err(GraveGpsParseError::Format)
+            MapObjectGps::parse("51° 0′ 0″ N"),
+            Err(MapObjectGpsParseError::Format)
         );
     }
 
     #[test]
     fn allows_only_exact_axis_limits() {
-        assert!(GraveGps::parse("90° 0′ 0″ N, 180° 0′ 0″ W").is_ok());
+        assert!(MapObjectGps::parse("90° 0′ 0″ N, 180° 0′ 0″ W").is_ok());
         assert_eq!(
-            GraveGps::parse("90° 0′ 0.01″ N, 180° 0′ 0″ W"),
-            Err(GraveGpsParseError::Latitude)
+            MapObjectGps::parse("90° 0′ 0.01″ N, 180° 0′ 0″ W"),
+            Err(MapObjectGpsParseError::Latitude)
         );
         assert_eq!(
-            GraveGps::parse("90° 0′ 0″ N, 180° 0′ 0.01″ W"),
-            Err(GraveGpsParseError::Longitude)
+            MapObjectGps::parse("90° 0′ 0″ N, 180° 0′ 0.01″ W"),
+            Err(MapObjectGpsParseError::Longitude)
         );
     }
 }

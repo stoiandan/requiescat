@@ -4,12 +4,11 @@ use iced::widget::canvas;
 use iced::{Point, Renderer, Theme};
 
 use super::Tool;
-use super::delimiter_drawing;
 use super::drawing;
 use super::interaction;
 use super::map_editor::{MapEditor, Message};
 use crate::localization::{Language, Localizer, MessageId};
-use crate::models::{GraveId, MapObjectId};
+use crate::models::EntityId;
 
 pub struct CanvasState {
     pub(super) drag: DragState,
@@ -39,11 +38,11 @@ pub(super) enum DragState {
         previous_cursor: Point,
     },
     MovingObject {
-        id: MapObjectId,
+        id: EntityId,
         previous_cursor: Point,
     },
     RotatingObject {
-        id: MapObjectId,
+        id: EntityId,
     },
 }
 
@@ -74,7 +73,7 @@ struct MapCacheKey {
     zoom: u32,
     offset_x: u32,
     offset_y: u32,
-    selected_grave: Option<GraveId>,
+    selected_registration_entity: Option<EntityId>,
     show_grid: bool,
     language: Language,
 }
@@ -88,7 +87,7 @@ impl MapCacheKey {
             zoom: camera.zoom.to_bits(),
             offset_x: camera.offset.x.to_bits(),
             offset_y: camera.offset.y.to_bits(),
-            selected_grave: editor.selected_grave(),
+            selected_registration_entity: editor.selected_registration_entity(),
             show_grid: editor.show_grid(),
             language,
         }
@@ -117,18 +116,26 @@ impl canvas::Program<Message> for LocalizedMapCanvas<'_> {
                 drawing::grid(frame, &self.editor.camera(), bounds);
             }
 
-            delimiter_drawing::all(frame, self.editor.cemetery(), &self.editor.camera(), bounds);
-
-            drawing::graves(
+            drawing::styled_objects(
                 frame,
-                self.editor.cemetery(),
+                self.editor.map_world(),
                 &self.editor.camera(),
                 bounds,
-                self.editor.selected_grave(),
-                &self.editor.highlighted_graves(),
-                |grave_id| {
-                    self.localizer
-                        .value(MessageId::GraveCanvas, "grave", grave_id.to_string())
+            );
+
+            drawing::registration_objects(
+                frame,
+                self.editor.map_world(),
+                &self.editor.camera(),
+                bounds,
+                self.editor.selected_registration_entity(),
+                &self.editor.highlighted_registration_entities(),
+                |registration_entity| {
+                    self.localizer.value(
+                        MessageId::GraveCanvas,
+                        "grave",
+                        registration_entity.to_string(),
+                    )
                 },
             );
         });
@@ -136,13 +143,15 @@ impl canvas::Program<Message> for LocalizedMapCanvas<'_> {
         if state.current_drag_position().is_some() || !self.editor.rotation_targets().is_empty() {
             let mut preview = canvas::Frame::new(renderer, bounds.size());
             match self.editor.selected_tool() {
-                Tool::Draw => drawing::grave_preview(&mut preview, state, &self.editor.camera()),
-                Tool::DrawDelimiter => delimiter_drawing::preview(
+                Tool::Draw => {
+                    drawing::registration_object_preview(&mut preview, state, &self.editor.camera())
+                }
+                Tool::DrawStyledObject => drawing::styled_object_preview(
                     &mut preview,
                     state,
                     &self.editor.camera(),
-                    self.editor.selected_delimiter_type(),
-                    self.editor.selected_grave_color().to_iced(),
+                    self.editor.selected_styled_object_style(),
+                    self.editor.selected_registration_entity_color().to_iced(),
                 ),
                 _ => {}
             }
@@ -171,7 +180,7 @@ impl canvas::Program<Message> for LocalizedMapCanvas<'_> {
     ) -> iced::mouse::Interaction {
         match self.editor.selected_tool() {
             Tool::Select => iced::mouse::Interaction::Pointer,
-            Tool::Draw | Tool::StampGrave | Tool::DrawDelimiter => {
+            Tool::Draw | Tool::StampRegistrationObject | Tool::DrawStyledObject => {
                 iced::mouse::Interaction::Crosshair
             }
             Tool::Grab => match state.drag {

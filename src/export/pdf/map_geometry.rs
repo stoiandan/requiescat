@@ -1,4 +1,4 @@
-use crate::models::GraveRectangle;
+use crate::models::MapObjectRectangle;
 
 use super::layout::MapTransform;
 
@@ -11,7 +11,7 @@ pub(super) struct PdfRectangle {
 }
 
 impl PdfRectangle {
-    pub(super) fn from_map(rectangle: GraveRectangle, transform: &MapTransform) -> Self {
+    pub(super) fn from_map(rectangle: MapObjectRectangle, transform: &MapTransform) -> Self {
         let top_left = transform.point(rectangle.top_left());
         let size = transform.size(rectangle.size());
 
@@ -24,7 +24,7 @@ impl PdfRectangle {
     }
 
     pub(super) fn corners_from_map(
-        rectangle: GraveRectangle,
+        rectangle: MapObjectRectangle,
         rotation_degrees: f32,
         transform: &MapTransform,
     ) -> [iced::Point; 4] {
@@ -34,7 +34,7 @@ impl PdfRectangle {
     }
 
     pub(super) fn point_from_map(
-        rectangle: GraveRectangle,
+        rectangle: MapObjectRectangle,
         x: f32,
         y: f32,
         rotation_degrees: f32,

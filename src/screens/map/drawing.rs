@@ -7,8 +7,14 @@ use super::Camera;
 use super::map_canvas::CanvasState;
 use super::map_editor::MapEditor;
 use crate::label_layout;
-use crate::models::{Cemetery, GraveId, GraveRectangle};
+use crate::models::{EntityId, MapObject, MapObjectRectangle, MapObjectStyle, MapWorld};
 use crate::theme;
+
+const MIN_SCREEN_LENGTH: f32 = 10.0;
+const WALL_AMPLITUDE: f32 = 10.0;
+const WALL_STEP: f32 = 20.0;
+const ROAD_HALF_WIDTH: f32 = 8.0;
+const VISIBILITY_PADDING: f32 = WALL_AMPLITUDE.max(ROAD_HALF_WIDTH);
 
 pub fn grid(frame: &mut canvas::Frame, camera: &Camera, bounds: Rectangle) {
     const SQUARE_SIZE: f32 = 50.0;
@@ -78,10 +84,14 @@ pub fn grid(frame: &mut canvas::Frame, camera: &Camera, bounds: Rectangle) {
     }
 }
 
-pub fn grave_preview(frame: &mut canvas::Frame, state: &CanvasState, camera: &Camera) {
+pub fn registration_object_preview(
+    frame: &mut canvas::Frame,
+    state: &CanvasState,
+    camera: &Camera,
+) {
     if let Some(current_drag) = state.current_drag_position() {
         let start = state.left_pressed_at().unwrap_or(current_drag);
-        let preview = GraveRectangle::from_corners(start, current_drag);
+        let preview = MapObjectRectangle::from_corners(start, current_drag);
         let path = rotated_rectangle_path(preview, 0.0, camera);
 
         frame.stroke(
@@ -97,6 +107,130 @@ pub fn grave_preview(frame: &mut canvas::Frame, state: &CanvasState, camera: &Ca
             },
         );
     }
+}
+
+pub fn styled_object_preview(
+    frame: &mut canvas::Frame,
+    state: &CanvasState,
+    camera: &Camera,
+    style: MapObjectStyle,
+    color: iced::Color,
+) {
+    let Some(current_drag) = state.current_drag_position() else {
+        return;
+    };
+
+    let start = state.left_pressed_at().unwrap_or(current_drag);
+    draw_world_styled_object(frame, start, current_drag, camera, color, style, true);
+}
+
+pub fn styled_objects(
+    frame: &mut canvas::Frame,
+    world: &MapWorld,
+    camera: &Camera,
+    bounds: Rectangle,
+) {
+    for object in world.styled_objects() {
+        let (start, end) = styled_object_line_points(&object);
+        let Some(line) = ScreenLine::from_world(start, end, camera) else {
+            continue;
+        };
+
+        if !line.is_visible(bounds) {
+            continue;
+        }
+
+        draw_styled_object(frame, line, object.color().to_iced(), object.style(), false);
+    }
+}
+
+fn draw_world_styled_object(
+    frame: &mut canvas::Frame,
+    start: Point,
+    current_drag: Point,
+    camera: &Camera,
+    color: iced::Color,
+    style: MapObjectStyle,
+    preview: bool,
+) {
+    let Some(line) = ScreenLine::from_world(start, current_drag, camera) else {
+        return;
+    };
+
+    draw_styled_object(frame, line, color, style, preview)
+}
+
+fn draw_styled_object(
+    frame: &mut canvas::Frame,
+    line: ScreenLine,
+    color: iced::Color,
+    style: MapObjectStyle,
+    preview: bool,
+) {
+    match style {
+        MapObjectStyle::Wall => draw_wall(frame, line, color, preview),
+        MapObjectStyle::Road => draw_road(frame, line, color, preview),
+    }
+}
+
+fn draw_wall(frame: &mut canvas::Frame, line: ScreenLine, color: iced::Color, preview: bool) {
+    frame.stroke(
+        &wall_zig_zag(line),
+        canvas::Stroke::default()
+            .with_color(color)
+            .with_width(if preview { 1.5 } else { 2.0 }),
+    );
+}
+
+fn draw_road(frame: &mut canvas::Frame, line: ScreenLine, color: iced::Color, preview: bool) {
+    let dash = canvas::LineDash {
+        segments: &[10.0, 6.0],
+        offset: 0,
+    };
+
+    for offset in [
+        -line.normal * ROAD_HALF_WIDTH,
+        line.normal * ROAD_HALF_WIDTH,
+    ] {
+        frame.stroke(
+            &canvas::Path::line(line.start + offset, line.end + offset),
+            canvas::Stroke {
+                width: if preview { 1.5 } else { 2.0 },
+                style: canvas::Style::Solid(color),
+                line_dash: dash,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+fn wall_zig_zag(line: ScreenLine) -> canvas::Path {
+    let amplitude = WALL_AMPLITUDE.min(line.length / 3.0);
+
+    canvas::Path::new(|builder| {
+        builder.move_to(line.start);
+
+        let mut distance = 0.0;
+        let mut zig = true;
+        while distance < line.length {
+            distance = (distance + WALL_STEP).min(line.length);
+            let center = line.point_at(distance);
+            let offset = line.normal * if zig { -amplitude } else { amplitude };
+            builder.line_to(center + offset);
+            zig = !zig;
+        }
+    })
+}
+
+fn styled_object_line_points(object: &MapObject) -> (Point, Point) {
+    let rectangle = object.rectangle();
+    let rotation_degrees = object.rotation_degrees();
+    let width = rectangle.size().width;
+
+    (
+        rectangle.point_at_rotated(width / 2.0, 0.0, rotation_degrees),
+        rectangle.point_at_rotated(width / 2.0, rectangle.size().height, rotation_degrees),
+    )
 }
 
 pub fn rotation_handles(frame: &mut canvas::Frame, editor: &MapEditor) {
@@ -118,47 +252,54 @@ pub fn rotation_handles(frame: &mut canvas::Frame, editor: &MapEditor) {
     }
 }
 
-pub fn graves(
+pub fn registration_objects(
     frame: &mut canvas::Frame,
-    cemetery: &Cemetery,
+    cemetery: &MapWorld,
     camera: &Camera,
     bounds: Rectangle,
-    selected_grave: Option<GraveId>,
-    highlighted_graves: &[GraveId],
-    grave_label: impl Fn(GraveId) -> String,
+    selected_registration_entity: Option<EntityId>,
+    highlighted_registration_entities: &[EntityId],
+    registration_label: impl Fn(EntityId) -> String,
 ) {
-    let visible_graves = cemetery
-        .graves()
-        .iter()
+    let visible_registration_objects = cemetery
+        .registration_objects()
+        .into_iter()
         .filter(|grave| {
-            grave_is_visible(grave.rectangle(), grave.rotation_degrees(), camera, bounds)
+            registration_object_is_visible(
+                grave.rectangle(),
+                grave.rotation_degrees(),
+                camera,
+                bounds,
+            )
         })
         .collect::<Vec<_>>();
-    let visible_grave_ids = visible_graves
+    let visible_registration_entities = visible_registration_objects
         .iter()
         .map(|grave| grave.id())
         .collect::<HashSet<_>>();
-    let labels_by_grave = grave_labels_by_grave(cemetery, &visible_grave_ids);
+    let labels_by_entity = registration_labels_by_entity(cemetery, &visible_registration_entities);
 
-    for grave in visible_graves {
+    for grave in visible_registration_objects {
         let rectangle = grave.rectangle();
         let path = rotated_rectangle_path(rectangle, grave.rotation_degrees(), camera);
-        let grave_id = grave.id();
+        let registration_entity = grave.id();
 
         frame.fill(&path, grave.color().to_iced());
-        grave_labels(
+        registration_labels(
             frame,
-            labels_by_grave
-                .get(&grave_id)
+            labels_by_entity
+                .get(&registration_entity)
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
-            &grave_label(grave_id),
+            &registration_label(registration_entity),
             rectangle,
             grave.rotation_degrees(),
             camera,
         );
 
-        if Some(grave_id) == selected_grave || highlighted_graves.contains(&grave_id) {
+        if Some(registration_entity) == selected_registration_entity
+            || highlighted_registration_entities.contains(&registration_entity)
+        {
             frame.stroke(
                 &path,
                 canvas::Stroke::default()
@@ -175,8 +316,8 @@ pub fn graves(
     }
 }
 
-fn grave_is_visible(
-    rectangle: GraveRectangle,
+fn registration_object_is_visible(
+    rectangle: MapObjectRectangle,
     rotation_degrees: f32,
     camera: &Camera,
     bounds: Rectangle,
@@ -205,7 +346,7 @@ fn grave_is_visible(
 }
 
 fn rotated_rectangle_path(
-    rectangle: GraveRectangle,
+    rectangle: MapObjectRectangle,
     rotation_degrees: f32,
     camera: &Camera,
 ) -> canvas::Path {
@@ -222,11 +363,11 @@ fn rotated_rectangle_path(
     })
 }
 
-fn grave_labels(
+fn registration_labels(
     frame: &mut canvas::Frame,
     rows: &[String],
     fallback: &str,
-    rectangle: GraveRectangle,
+    rectangle: MapObjectRectangle,
     rotation_degrees: f32,
     camera: &Camera,
 ) {
@@ -280,25 +421,72 @@ fn label_font_size(screen_width: f32) -> f32 {
     (screen_width / 8.5).clamp(9.0, 13.0)
 }
 
-fn grave_labels_by_grave(
-    cemetery: &Cemetery,
-    visible_grave_ids: &HashSet<GraveId>,
-) -> HashMap<GraveId, Vec<String>> {
+fn registration_labels_by_entity(
+    cemetery: &MapWorld,
+    visible_registration_entities: &HashSet<EntityId>,
+) -> HashMap<EntityId, Vec<String>> {
     let mut labels = HashMap::new();
 
     for person in cemetery.people() {
-        if let Some(grave_id) = person
-            .grave_id()
-            .filter(|grave_id| visible_grave_ids.contains(grave_id))
+        if let Some(registration_entity) =
+            person.registered_entity().filter(|registration_entity| {
+                visible_registration_entities.contains(registration_entity)
+            })
         {
             labels
-                .entry(grave_id)
+                .entry(registration_entity)
                 .or_insert_with(Vec::new)
                 .push(person.display_name());
         }
     }
 
     labels
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ScreenLine {
+    start: Point,
+    end: Point,
+    length: f32,
+    normal: Vector,
+}
+
+impl ScreenLine {
+    fn from_world(start: Point, end: Point, camera: &Camera) -> Option<Self> {
+        Self::new(camera.world_to_screen(start), camera.world_to_screen(end))
+    }
+
+    fn new(start: Point, end: Point) -> Option<Self> {
+        let delta = end - start;
+        let length = (delta.x.powi(2) + delta.y.powi(2)).sqrt();
+        if length < MIN_SCREEN_LENGTH {
+            return None;
+        }
+
+        Some(Self {
+            start,
+            end,
+            length,
+            normal: Vector::new(-delta.y / length, delta.x / length),
+        })
+    }
+
+    fn point_at(self, distance: f32) -> Point {
+        let progress = distance / self.length;
+        Point::new(
+            self.start.x + (self.end.x - self.start.x) * progress,
+            self.start.y + (self.end.y - self.start.y) * progress,
+        )
+    }
+
+    fn is_visible(self, bounds: Rectangle) -> bool {
+        let min_x = self.start.x.min(self.end.x) - VISIBILITY_PADDING;
+        let max_x = self.start.x.max(self.end.x) + VISIBILITY_PADDING;
+        let min_y = self.start.y.min(self.end.y) - VISIBILITY_PADDING;
+        let max_y = self.start.y.max(self.end.y) + VISIBILITY_PADDING;
+
+        max_x >= 0.0 && max_y >= 0.0 && min_x <= bounds.width && min_y <= bounds.height
+    }
 }
 
 #[cfg(test)]

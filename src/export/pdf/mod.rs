@@ -1,5 +1,4 @@
 mod content;
-mod delimiter_rendering;
 mod layout;
 mod map_geometry;
 mod render;
@@ -8,7 +7,7 @@ mod writer;
 use std::fs;
 use std::path::Path;
 
-use crate::models::Cemetery;
+use crate::models::MapWorld;
 
 use content::PdfContent;
 use layout::PageLayout;
@@ -44,7 +43,7 @@ impl From<std::io::Error> for PdfExportError {
 }
 
 pub fn export_cemetery_map(
-    cemetery: &Cemetery,
+    cemetery: &MapWorld,
     destination: &Path,
     options: &PdfExportOptions,
 ) -> Result<(), PdfExportError> {
@@ -52,7 +51,7 @@ pub fn export_cemetery_map(
     Ok(())
 }
 
-fn build_pdf(cemetery: &Cemetery, options: &PdfExportOptions) -> Vec<u8> {
+fn build_pdf(cemetery: &MapWorld, options: &PdfExportOptions) -> Vec<u8> {
     let layout = PageLayout::A0_LANDSCAPE;
     let mut content = PdfContent::default();
 
@@ -69,7 +68,7 @@ mod tests {
 
     use iced::{Point, Size};
 
-    use crate::models::{Cemetery, GraveColor, GraveRectangle, PersonDate, Tags};
+    use crate::models::{MapObjectColor, MapObjectRectangle, MapWorld, PersonDate, Tags};
 
     use super::*;
 
@@ -84,17 +83,17 @@ mod tests {
 
     #[test]
     fn exports_non_empty_cemetery_as_pdf() {
-        let mut cemetery = Cemetery::default();
-        let grave_id = cemetery.add_grave_with_color(
-            GraveRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(40.0, 24.0)),
-            GraveColor::DEFAULT,
+        let mut cemetery = MapWorld::default();
+        let registration_entity = cemetery.spawn_registration_object(
+            MapObjectRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(40.0, 24.0)),
+            MapObjectColor::DEFAULT,
         );
         cemetery.create_person_with_details(
             "Ada".to_owned(),
             "Lovelace".to_owned(),
             PersonDate::parse("10-12-1815").unwrap(),
             None,
-            Some(grave_id),
+            Some(registration_entity),
             Tags::default(),
         );
 
@@ -112,7 +111,7 @@ mod tests {
     #[test]
     fn exports_empty_cemetery_with_empty_state() {
         let path = std::env::temp_dir().join("requiescat-empty-map-export-test.pdf");
-        export_cemetery_map(&Cemetery::default(), &path, &options()).unwrap();
+        export_cemetery_map(&MapWorld::default(), &path, &options()).unwrap();
 
         let bytes = fs::read(&path).unwrap();
         let text = String::from_utf8_lossy(&bytes);

@@ -1,7 +1,6 @@
 mod camera;
-mod delimiter_drawing;
+mod drafts;
 mod drawing;
-mod geometry;
 mod interaction;
 mod map_canvas;
 pub mod map_editor;

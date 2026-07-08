@@ -2,10 +2,14 @@ use iced::widget::{Action, canvas};
 use iced::{Point, Size, Vector};
 
 use super::Tool;
-use super::geometry::is_worth_drawing;
 use super::map_canvas::{CanvasState, DragState};
 use super::map_editor::{MapEditor, Message};
-use crate::models::GraveRectangle;
+use crate::models::MapObjectRectangle;
+
+fn is_worth_drawing(starting_point: Point, ending_point: Point) -> bool {
+    (starting_point.x - ending_point.x).abs() >= 5.0
+        && (starting_point.y - ending_point.y).abs() >= 5.0
+}
 
 pub fn handle_event(
     editor: &MapEditor,
@@ -64,7 +68,7 @@ fn handle_left_press(editor: &MapEditor, state: &mut CanvasState, cursor: Point)
 
     match editor.selected_tool() {
         Tool::Select => {}
-        Tool::Draw | Tool::DrawDelimiter => {
+        Tool::Draw | Tool::DrawStyledObject => {
             let current_position_to_world = editor.camera().screen_to_world(cursor);
             state.drag = DragState::Drawing {
                 start: current_position_to_world,
@@ -85,7 +89,7 @@ fn handle_left_press(editor: &MapEditor, state: &mut CanvasState, cursor: Point)
                 }
             };
         }
-        Tool::StampGrave | Tool::Erase => {}
+        Tool::StampRegistrationObject | Tool::Erase => {}
     }
 }
 
@@ -109,11 +113,11 @@ fn handle_left_release(
             }
 
             match selected_tool {
-                Tool::Draw | Tool::DrawDelimiter => {
-                    let rectangle = GraveRectangle::from_corners(start, end);
+                Tool::Draw | Tool::DrawStyledObject => {
+                    let rectangle = MapObjectRectangle::from_corners(start, end);
                     let message = match selected_tool {
-                        Tool::Draw => Message::CreateGrave(rectangle),
-                        Tool::DrawDelimiter => Message::CreateDelimiter(rectangle),
+                        Tool::Draw => Message::CreateRegistrationObject(rectangle),
+                        Tool::DrawStyledObject => Message::CreateStyledObject(rectangle),
                         _ => unreachable!(),
                     };
                     return Some(Action::publish(message));
@@ -137,27 +141,27 @@ fn handle_left_release(
     match editor.selected_tool() {
         Tool::Select => {
             let to_world = editor.camera().screen_to_world(cursor);
-            return Some(Action::publish(Message::SelectGrave(
-                editor.cemetery().grave_at(to_world),
+            return Some(Action::publish(Message::SelectRegistrationObject(
+                editor.map_world().registration_entity_at(to_world),
             )));
         }
         Tool::Draw => {}
-        Tool::DrawDelimiter => {}
-        Tool::StampGrave => {
+        Tool::DrawStyledObject => {}
+        Tool::StampRegistrationObject => {
             let top_left = editor.camera().screen_to_world(cursor);
 
-            return Some(Action::publish(Message::CreateGrave(
-                GraveRectangle::from_top_left_size(top_left, Size::new(100.0, 200.0)),
+            return Some(Action::publish(Message::CreateRegistrationObject(
+                MapObjectRectangle::from_top_left_size(top_left, Size::new(100.0, 200.0)),
             )));
         }
         Tool::Grab => {}
         Tool::Erase => {
             let to_world = editor.camera().screen_to_world(cursor);
-            if let Some(id) = editor.cemetery().grave_at(to_world) {
-                return Some(Action::publish(Message::EraseGrave(id)));
+            if let Some(id) = editor.map_world().registration_entity_at(to_world) {
+                return Some(Action::publish(Message::EraseRegistrationObject(id)));
             }
-            if let Some(id) = editor.cemetery().delimiter_at(to_world) {
-                return Some(Action::publish(Message::EraseDelimiter(id)));
+            if let Some(id) = editor.map_world().styled_entity_at(to_world) {
+                return Some(Action::publish(Message::EraseStyledObject(id)));
             }
         }
     }
@@ -174,7 +178,7 @@ fn handle_cursor_moved(
         let world_cursor = editor.camera().screen_to_world(cursor);
         let rotation_degrees = editor.rotation_degrees_for_cursor(id, world_cursor)?;
 
-        return Some(Action::publish(Message::RotateMapObject {
+        return Some(Action::publish(Message::RotateEntity {
             id,
             rotation_degrees,
         }));
@@ -182,7 +186,7 @@ fn handle_cursor_moved(
 
     match editor.selected_tool() {
         Tool::Select => {}
-        Tool::Draw | Tool::DrawDelimiter => {
+        Tool::Draw | Tool::DrawStyledObject => {
             if let DragState::Drawing { start, .. } = state.drag {
                 state.drag = DragState::Drawing {
                     start,
@@ -192,7 +196,7 @@ fn handle_cursor_moved(
                 return Some(Action::request_redraw());
             }
         }
-        Tool::StampGrave => {}
+        Tool::StampRegistrationObject => {}
         Tool::Grab => match state.drag {
             DragState::MovingObject {
                 id,
@@ -206,7 +210,7 @@ fn handle_cursor_moved(
                     previous_cursor: cursor,
                 };
 
-                return Some(Action::publish(Message::MoveMapObject {
+                return Some(Action::publish(Message::MoveEntity {
                     id,
                     delta: world_delta,
                 }));
@@ -228,7 +232,7 @@ fn handle_cursor_moved(
     None
 }
 
-fn rotation_handle_at(editor: &MapEditor, cursor: Point) -> Option<crate::models::MapObjectId> {
+fn rotation_handle_at(editor: &MapEditor, cursor: Point) -> Option<crate::models::EntityId> {
     const HIT_RADIUS: f32 = 10.0;
 
     editor.rotation_targets().into_iter().rev().find(|id| {

@@ -2,16 +2,16 @@ use iced::widget::{Space, button, column, container, row, svg, text, tooltip};
 use iced::{Background, Border, Color, Element, Length, Shadow, Vector};
 
 use crate::localization::{Localizer, MessageId};
-use crate::models::{DelimiterType, GraveColor};
+use crate::models::{MapObjectColor, MapObjectStyle};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy)]
 enum ToolbarIcon {
     Select,
     Draw,
-    StampGrave,
-    DelimiterWall,
-    DelimiterRoad,
+    StampRegistrationObject,
+    StyledObjectWall,
+    StyledObjectRoad,
     Grab,
     Grid,
     Erase,
@@ -21,8 +21,8 @@ enum ToolbarIcon {
 pub enum Tool {
     Select,
     Draw,
-    StampGrave,
-    DrawDelimiter,
+    StampRegistrationObject,
+    DrawStyledObject,
     Grab,
     Erase,
 }
@@ -32,18 +32,18 @@ pub enum ToolbarAction {
     SelectTool(Tool),
     ToggleGrid,
     ToggleColorPicker,
-    ToggleDelimiterTypePicker,
-    SelectGraveColor(GraveColor),
-    SelectDelimiterType(DelimiterType),
+    ToggleMapObjectStylePicker,
+    SelectMapObjectColor(MapObjectColor),
+    SelectMapObjectStyle(MapObjectStyle),
 }
 
 pub(super) struct Toolbar {
     selected_tool: Tool,
     show_grid: bool,
-    selected_grave_color: GraveColor,
-    selected_delimiter_type: DelimiterType,
+    selected_registration_entity_color: MapObjectColor,
+    selected_styled_object_style: MapObjectStyle,
     show_color_picker: bool,
-    show_delimiter_type_picker: bool,
+    show_styled_object_style_picker: bool,
 }
 
 impl Default for Toolbar {
@@ -51,10 +51,10 @@ impl Default for Toolbar {
         Self {
             selected_tool: Tool::Select,
             show_grid: true,
-            selected_grave_color: GraveColor::default(),
-            selected_delimiter_type: DelimiterType::default(),
+            selected_registration_entity_color: MapObjectColor::default(),
+            selected_styled_object_style: MapObjectStyle::default(),
             show_color_picker: false,
-            show_delimiter_type_picker: false,
+            show_styled_object_style_picker: false,
         }
     }
 }
@@ -75,14 +75,14 @@ impl Toolbar {
                 localizer.text(MessageId::ToolDraw),
             ),
             tool_button(
-                ToolbarIcon::StampGrave,
-                ToolbarAction::SelectTool(Tool::StampGrave),
-                self.selected_tool == Tool::StampGrave,
+                ToolbarIcon::StampRegistrationObject,
+                ToolbarAction::SelectTool(Tool::StampRegistrationObject),
+                self.selected_tool == Tool::StampRegistrationObject,
                 localizer.text(MessageId::ToolStampGrave),
             ),
-            delimiter_tool_button(
-                self.selected_tool == Tool::DrawDelimiter,
-                self.selected_delimiter_type,
+            styled_object_tool_button(
+                self.selected_tool == Tool::DrawStyledObject,
+                self.selected_styled_object_style,
                 localizer.text(MessageId::ToolDelimiter),
             ),
             tool_button(
@@ -104,16 +104,16 @@ impl Toolbar {
                 localizer.text(MessageId::ToolErase),
             ),
             color_picker_button(
-                self.selected_grave_color,
-                localizer.text(MessageId::ToolGraveColor),
+                self.selected_registration_entity_color,
+                localizer.text(MessageId::ToolMapObjectColor),
             )
         ]
         .spacing(8);
 
-        let content = if self.show_delimiter_type_picker {
+        let content = if self.show_styled_object_style_picker {
             column![
-                container(delimiter_type_palette(
-                    self.selected_delimiter_type,
+                container(styled_object_style_palette(
+                    self.selected_styled_object_style,
                     localizer.text(MessageId::ToolDelimiterWall),
                     localizer.text(MessageId::ToolDelimiterRoad),
                 ))
@@ -126,7 +126,7 @@ impl Toolbar {
         } else if self.show_color_picker {
             column![
                 container(color_palette(
-                    self.selected_grave_color,
+                    self.selected_registration_entity_color,
                     localizer.text(MessageId::ToolColorSwatch),
                 ))
                 .width(Length::Fill)
@@ -169,25 +169,25 @@ impl Toolbar {
             ToolbarAction::SelectTool(tool) => {
                 self.selected_tool = tool;
                 self.show_color_picker = false;
-                self.show_delimiter_type_picker = false;
+                self.show_styled_object_style_picker = false;
             }
             ToolbarAction::ToggleColorPicker => {
                 self.show_color_picker = !self.show_color_picker;
-                self.show_delimiter_type_picker = false;
+                self.show_styled_object_style_picker = false;
             }
-            ToolbarAction::ToggleDelimiterTypePicker => {
-                self.selected_tool = Tool::DrawDelimiter;
-                self.show_delimiter_type_picker = !self.show_delimiter_type_picker;
+            ToolbarAction::ToggleMapObjectStylePicker => {
+                self.selected_tool = Tool::DrawStyledObject;
+                self.show_styled_object_style_picker = !self.show_styled_object_style_picker;
                 self.show_color_picker = false;
             }
-            ToolbarAction::SelectGraveColor(color) => {
-                self.selected_grave_color = color;
+            ToolbarAction::SelectMapObjectColor(color) => {
+                self.selected_registration_entity_color = color;
                 self.show_color_picker = false;
             }
-            ToolbarAction::SelectDelimiterType(delimiter_type) => {
-                self.selected_tool = Tool::DrawDelimiter;
-                self.selected_delimiter_type = delimiter_type;
-                self.show_delimiter_type_picker = false;
+            ToolbarAction::SelectMapObjectStyle(style) => {
+                self.selected_tool = Tool::DrawStyledObject;
+                self.selected_styled_object_style = style;
+                self.show_styled_object_style_picker = false;
             }
         }
     }
@@ -200,12 +200,12 @@ impl Toolbar {
         self.show_grid
     }
 
-    pub fn selected_grave_color(&self) -> GraveColor {
-        self.selected_grave_color
+    pub fn selected_registration_entity_color(&self) -> MapObjectColor {
+        self.selected_registration_entity_color
     }
 
-    pub fn selected_delimiter_type(&self) -> DelimiterType {
-        self.selected_delimiter_type
+    pub fn selected_styled_object_style(&self) -> MapObjectStyle {
+        self.selected_styled_object_style
     }
 }
 
@@ -226,40 +226,40 @@ fn tool_button(
     )
 }
 
-fn delimiter_tool_button(
+fn styled_object_tool_button(
     selected: bool,
-    delimiter_type: DelimiterType,
+    style: MapObjectStyle,
     label: String,
 ) -> Element<'static, ToolbarAction> {
-    let icon = match delimiter_type {
-        DelimiterType::Wall => ToolbarIcon::DelimiterWall,
-        DelimiterType::Road => ToolbarIcon::DelimiterRoad,
+    let icon = match style {
+        MapObjectStyle::Wall => ToolbarIcon::StyledObjectWall,
+        MapObjectStyle::Road => ToolbarIcon::StyledObjectRoad,
     };
 
     tool_button(
         icon,
-        ToolbarAction::ToggleDelimiterTypePicker,
+        ToolbarAction::ToggleMapObjectStylePicker,
         selected,
         label,
     )
 }
 
-fn delimiter_type_palette(
-    selected: DelimiterType,
+fn styled_object_style_palette(
+    selected: MapObjectStyle,
     wall_label: String,
     road_label: String,
 ) -> Element<'static, ToolbarAction> {
     let controls = row![
-        delimiter_type_option(
-            ToolbarIcon::DelimiterWall,
-            DelimiterType::Wall,
-            selected == DelimiterType::Wall,
+        styled_object_style_option(
+            ToolbarIcon::StyledObjectWall,
+            MapObjectStyle::Wall,
+            selected == MapObjectStyle::Wall,
             wall_label,
         ),
-        delimiter_type_option(
-            ToolbarIcon::DelimiterRoad,
-            DelimiterType::Road,
-            selected == DelimiterType::Road,
+        styled_object_style_option(
+            ToolbarIcon::StyledObjectRoad,
+            MapObjectStyle::Road,
+            selected == MapObjectStyle::Road,
             road_label,
         )
     ]
@@ -271,9 +271,9 @@ fn delimiter_type_palette(
         .into()
 }
 
-fn delimiter_type_option(
+fn styled_object_style_option(
     icon: ToolbarIcon,
-    delimiter_type: DelimiterType,
+    style: MapObjectStyle,
     selected: bool,
     label: String,
 ) -> Element<'static, ToolbarAction> {
@@ -282,16 +282,16 @@ fn delimiter_type_option(
             .width(44)
             .height(34)
             .padding(0)
-            .on_press(ToolbarAction::SelectDelimiterType(delimiter_type))
+            .on_press(ToolbarAction::SelectMapObjectStyle(style))
             .style(move |_, status| teal_button_style(status, selected, 2.0)),
         label,
     )
 }
 
-fn color_palette(selected: GraveColor, label: String) -> Element<'static, ToolbarAction> {
+fn color_palette(selected: MapObjectColor, label: String) -> Element<'static, ToolbarAction> {
     let mut colors = row![].spacing(6);
 
-    for color in GraveColor::PALETTE {
+    for color in MapObjectColor::PALETTE {
         colors = colors.push(color_swatch(color, selected == color, label.clone()));
     }
 
@@ -301,7 +301,7 @@ fn color_palette(selected: GraveColor, label: String) -> Element<'static, Toolba
         .into()
 }
 
-fn color_picker_button(color: GraveColor, label: String) -> Element<'static, ToolbarAction> {
+fn color_picker_button(color: MapObjectColor, label: String) -> Element<'static, ToolbarAction> {
     tooltip_button(
         button(Space::new().width(Length::Fill).height(Length::Fill))
             .width(44)
@@ -314,7 +314,7 @@ fn color_picker_button(color: GraveColor, label: String) -> Element<'static, Too
 }
 
 fn color_swatch(
-    color: GraveColor,
+    color: MapObjectColor,
     selected: bool,
     label: String,
 ) -> Element<'static, ToolbarAction> {
@@ -323,7 +323,7 @@ fn color_swatch(
             .width(34)
             .height(34)
             .padding(0)
-            .on_press(ToolbarAction::SelectGraveColor(color))
+            .on_press(ToolbarAction::SelectMapObjectColor(color))
             .style(move |_, status| color_button_style(status, color, selected)),
         label,
     )
@@ -333,9 +333,15 @@ fn toolbar_icon(icon: ToolbarIcon) -> Element<'static, ToolbarAction> {
     let bytes: &'static [u8] = match icon {
         ToolbarIcon::Select => include_bytes!("../../../assets/toolbar/select.svg"),
         ToolbarIcon::Draw => include_bytes!("../../../assets/toolbar/draw.svg"),
-        ToolbarIcon::StampGrave => include_bytes!("../../../assets/toolbar/stamp-grave.svg"),
-        ToolbarIcon::DelimiterWall => include_bytes!("../../../assets/toolbar/delimiter-wall.svg"),
-        ToolbarIcon::DelimiterRoad => include_bytes!("../../../assets/toolbar/delimiter-road.svg"),
+        ToolbarIcon::StampRegistrationObject => {
+            include_bytes!("../../../assets/toolbar/stamp-grave.svg")
+        }
+        ToolbarIcon::StyledObjectWall => {
+            include_bytes!("../../../assets/toolbar/delimiter-wall.svg")
+        }
+        ToolbarIcon::StyledObjectRoad => {
+            include_bytes!("../../../assets/toolbar/delimiter-road.svg")
+        }
         ToolbarIcon::Grab => include_bytes!("../../../assets/toolbar/grab.svg"),
         ToolbarIcon::Grid => include_bytes!("../../../assets/toolbar/grid.svg"),
         ToolbarIcon::Erase => include_bytes!("../../../assets/toolbar/erase.svg"),
@@ -379,7 +385,11 @@ fn tooltip_button(
     .into()
 }
 
-fn color_button_style(status: button::Status, color: GraveColor, selected: bool) -> button::Style {
+fn color_button_style(
+    status: button::Status,
+    color: MapObjectColor,
+    selected: bool,
+) -> button::Style {
     let pressed = status == button::Status::Pressed;
     let hovered = status == button::Status::Hovered;
 

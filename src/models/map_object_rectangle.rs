@@ -1,12 +1,12 @@
 use iced::{Point, Size, Vector};
 
 #[derive(Debug, Clone, Copy)]
-pub struct GraveRectangle {
+pub struct MapObjectRectangle {
     top_left: Point,
     size: Size,
 }
 
-impl GraveRectangle {
+impl MapObjectRectangle {
     pub fn from_corners(a: Point, b: Point) -> Self {
         Self {
             top_left: Point::new(a.x.min(b.x), a.y.min(b.y)),
@@ -90,7 +90,8 @@ mod tests {
 
     #[test]
     fn from_corners_normalizes_top_left_and_size() {
-        let rectangle = GraveRectangle::from_corners(Point::new(8.0, 12.0), Point::new(2.0, 4.0));
+        let rectangle =
+            MapObjectRectangle::from_corners(Point::new(8.0, 12.0), Point::new(2.0, 4.0));
 
         assert_eq!(rectangle.top_left(), Point::new(2.0, 4.0));
         assert_eq!(rectangle.size(), Size::new(6.0, 8.0));
@@ -99,7 +100,7 @@ mod tests {
     #[test]
     fn contains_includes_edges_and_rejects_points_outside() {
         let rectangle =
-            GraveRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(30.0, 40.0));
+            MapObjectRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(30.0, 40.0));
 
         assert!(rectangle.contains(Point::new(10.0, 20.0)));
         assert!(rectangle.contains(Point::new(40.0, 60.0)));
@@ -111,7 +112,7 @@ mod tests {
     #[test]
     fn contains_rotated_checks_points_in_rotated_space() {
         let rectangle =
-            GraveRectangle::from_top_left_size(Point::new(0.0, 0.0), Size::new(20.0, 10.0));
+            MapObjectRectangle::from_top_left_size(Point::new(0.0, 0.0), Size::new(20.0, 10.0));
 
         assert!(rectangle.contains_rotated(rectangle.center(), 45.0));
         assert!(!rectangle.contains_rotated(Point::new(20.0, 10.0), 45.0));
@@ -120,7 +121,7 @@ mod tests {
     #[test]
     fn center_returns_middle_of_rectangle() {
         let rectangle =
-            GraveRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(30.0, 40.0));
+            MapObjectRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(30.0, 40.0));
 
         assert_eq!(rectangle.center(), Point::new(25.0, 40.0));
     }
@@ -128,7 +129,7 @@ mod tests {
     #[test]
     fn translated_returns_a_moved_rectangle_without_changing_the_original() {
         let rectangle =
-            GraveRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(30.0, 40.0));
+            MapObjectRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(30.0, 40.0));
 
         let translated = rectangle.translated(Vector::new(-5.0, 7.5));
 

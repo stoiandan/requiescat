@@ -4,11 +4,10 @@ use iced::Point;
 
 use super::PdfExportOptions;
 use super::content::PdfContent;
-use super::delimiter_rendering;
-use super::layout::{CemeteryBounds, MapTransform, PageLayout, grid_interval};
+use super::layout::{MapBounds, MapTransform, PageLayout, grid_interval};
 use super::map_geometry::PdfRectangle;
 use crate::label_layout;
-use crate::models::{Cemetery, GraveColor, GraveId};
+use crate::models::{EntityId, MapObjectColor, MapObjectRectangle, MapObjectStyle, MapWorld};
 
 pub(super) fn header(content: &mut PdfContent, options: &PdfExportOptions, layout: PageLayout) {
     content.text_centered(
@@ -28,7 +27,7 @@ pub(super) fn header(content: &mut PdfContent, options: &PdfExportOptions, layou
 }
 
 pub(super) fn map(
-    cemetery: &Cemetery,
+    cemetery: &MapWorld,
     content: &mut PdfContent,
     options: &PdfExportOptions,
     layout: PageLayout,
@@ -43,7 +42,7 @@ pub(super) fn map(
     );
     content.stroke();
 
-    let Some(bounds) = CemeteryBounds::from_cemetery(cemetery) else {
+    let Some(bounds) = MapBounds::from_map_world(cemetery) else {
         content.text_centered(
             "/F1",
             32.0,
@@ -56,11 +55,11 @@ pub(super) fn map(
 
     let transform = MapTransform::new(bounds, layout);
     render_grid(content, &bounds, &transform);
-    delimiter_rendering::render(content, cemetery, &transform);
+    render_styled_objects(content, cemetery, &transform);
 
-    let labels_by_grave = labels_by_grave(cemetery);
+    let labels_by_registration_entity = labels_by_registration_entity(cemetery);
 
-    for grave in cemetery.graves() {
+    for grave in cemetery.registration_objects() {
         let pdf_rectangle = PdfRectangle::from_map(grave.rectangle(), &transform);
         let corners =
             PdfRectangle::corners_from_map(grave.rectangle(), grave.rotation_degrees(), &transform);
@@ -75,9 +74,9 @@ pub(super) fn map(
         content.polygon(&corners);
         content.stroke();
 
-        render_grave_label(
+        render_registration_label(
             content,
-            labels_by_grave
+            labels_by_registration_entity
                 .get(&grave.id())
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
@@ -108,7 +107,7 @@ pub(super) fn footer(content: &mut PdfContent, options: &PdfExportOptions, layou
     );
 }
 
-fn render_grid(content: &mut PdfContent, bounds: &CemeteryBounds, transform: &MapTransform) {
+fn render_grid(content: &mut PdfContent, bounds: &MapBounds, transform: &MapTransform) {
     let interval = grid_interval(bounds.width().max(bounds.height()));
     let start_x = (bounds.min.x / interval).floor() as i32;
     let end_x = (bounds.max.x / interval).ceil() as i32;
@@ -133,7 +132,100 @@ fn render_grid(content: &mut PdfContent, bounds: &CemeteryBounds, transform: &Ma
     }
 }
 
-fn render_grave_label(
+fn render_styled_objects(content: &mut PdfContent, world: &MapWorld, transform: &MapTransform) {
+    for object in world.styled_objects() {
+        let (red, green, blue) = rgb(object.color());
+        content.stroke_color(red, green, blue);
+
+        match object.style() {
+            MapObjectStyle::Wall => render_wall(
+                content,
+                object.rectangle(),
+                object.rotation_degrees(),
+                transform,
+            ),
+            MapObjectStyle::Road => render_road(
+                content,
+                object.rectangle(),
+                object.rotation_degrees(),
+                transform,
+            ),
+        }
+    }
+}
+
+fn render_wall(
+    content: &mut PdfContent,
+    rectangle: MapObjectRectangle,
+    rotation_degrees: f32,
+    transform: &MapTransform,
+) {
+    let pdf_rectangle = PdfRectangle::from_map(rectangle, transform);
+
+    if pdf_rectangle.min_dimension() < 12.0 {
+        return;
+    }
+
+    content.line_width(2.25);
+    for (start, end) in wall_zig_zag_segments(rectangle, rotation_degrees, transform) {
+        content.line(start.x, start.y, end.x, end.y);
+    }
+}
+
+fn render_road(
+    content: &mut PdfContent,
+    rectangle: MapObjectRectangle,
+    rotation_degrees: f32,
+    transform: &MapTransform,
+) {
+    let size = rectangle.size();
+
+    content.line_width(1.75);
+    for index in [1.0, 4.0] {
+        let x = size.width / 5.0 * index;
+        let start = PdfRectangle::point_from_map(rectangle, x, 0.0, rotation_degrees, transform);
+        let end =
+            PdfRectangle::point_from_map(rectangle, x, size.height, rotation_degrees, transform);
+
+        content.line(start.x, start.y, end.x, end.y);
+    }
+}
+
+fn wall_zig_zag_segments(
+    rectangle: MapObjectRectangle,
+    rotation_degrees: f32,
+    transform: &MapTransform,
+) -> Vec<(Point, Point)> {
+    let size = rectangle.size();
+    let inset = 5.0_f32.min(size.width.min(size.height) / 4.0);
+    let left = inset;
+    let right = size.width - inset;
+    let center_y = size.height / 2.0;
+    let amplitude = (size.height / 5.0).clamp(3.0, 10.0);
+    let step = 12.0;
+    let mut x = left;
+    let mut previous =
+        PdfRectangle::point_from_map(rectangle, left, center_y, rotation_degrees, transform);
+    let mut high = true;
+    let mut segments = Vec::new();
+
+    while x < right {
+        x = (x + step).min(right);
+        let next_y = if high {
+            center_y - amplitude
+        } else {
+            center_y + amplitude
+        };
+        let next = PdfRectangle::point_from_map(rectangle, x, next_y, rotation_degrees, transform);
+        segments.push((previous, next));
+        previous = next;
+        high = !high;
+    }
+
+    segments
+}
+
+fn render_registration_label(
     content: &mut PdfContent,
     rows: &[String],
     fallback: &str,
@@ -174,13 +266,13 @@ fn render_grave_label(
     }
 }
 
-fn labels_by_grave(cemetery: &Cemetery) -> HashMap<GraveId, Vec<String>> {
+fn labels_by_registration_entity(cemetery: &MapWorld) -> HashMap<EntityId, Vec<String>> {
     let mut labels = HashMap::new();
 
     for person in cemetery.people() {
-        if let Some(grave_id) = person.grave_id() {
+        if let Some(registration_entity) = person.registered_entity() {
             labels
-                .entry(grave_id)
+                .entry(registration_entity)
                 .or_insert_with(Vec::new)
                 .push(person.display_name());
         }
@@ -189,7 +281,7 @@ fn labels_by_grave(cemetery: &Cemetery) -> HashMap<GraveId, Vec<String>> {
     labels
 }
 
-fn rgb(color: GraveColor) -> (f32, f32, f32) {
+fn rgb(color: MapObjectColor) -> (f32, f32, f32) {
     let (red, green, blue) = color.to_rgb8();
     let red = red as f32 / 255.0;
     let green = green as f32 / 255.0;
