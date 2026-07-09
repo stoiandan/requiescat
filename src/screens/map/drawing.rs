@@ -7,7 +7,8 @@ use super::Camera;
 use super::map_canvas::CanvasState;
 use super::map_editor::MapEditor;
 use crate::label_layout;
-use crate::models::{EntityId, MapObject, MapObjectRectangle, MapObjectStyle, MapWorld};
+use crate::models::map_world::systems::{PersonSystem, RegistrationSystem, StyledObjectSystem};
+use crate::models::{EntityId, EntitySnapshot, MapObjectRectangle, MapObjectStyle, MapWorld};
 use crate::theme;
 
 const MIN_SCREEN_LENGTH: f32 = 10.0;
@@ -130,7 +131,7 @@ pub fn styled_objects(
     camera: &Camera,
     bounds: Rectangle,
 ) {
-    for object in world.styled_objects() {
+    for object in StyledObjectSystem::objects(world) {
         let (start, end) = styled_object_line_points(&object);
         let Some(line) = ScreenLine::from_world(start, end, camera) else {
             continue;
@@ -140,7 +141,13 @@ pub fn styled_objects(
             continue;
         }
 
-        draw_styled_object(frame, line, object.color().to_iced(), object.style(), false);
+        draw_styled_object(
+            frame,
+            line,
+            object.color.to_iced(),
+            object.style.unwrap_or_default(),
+            false,
+        );
     }
 }
 
@@ -222,9 +229,9 @@ fn wall_zig_zag(line: ScreenLine) -> canvas::Path {
     })
 }
 
-fn styled_object_line_points(object: &MapObject) -> (Point, Point) {
-    let rectangle = object.rectangle();
-    let rotation_degrees = object.rotation_degrees();
+fn styled_object_line_points(object: &EntitySnapshot) -> (Point, Point) {
+    let rectangle = object.rectangle;
+    let rotation_degrees = object.rotation_degrees;
     let width = rectangle.size().width;
 
     (
@@ -261,30 +268,24 @@ pub fn registration_objects(
     highlighted_registration_entities: &[EntityId],
     registration_label: impl Fn(EntityId) -> String,
 ) {
-    let visible_registration_objects = cemetery
-        .registration_objects()
+    let visible_registration_objects = RegistrationSystem::objects(cemetery)
         .into_iter()
         .filter(|grave| {
-            registration_object_is_visible(
-                grave.rectangle(),
-                grave.rotation_degrees(),
-                camera,
-                bounds,
-            )
+            registration_object_is_visible(grave.rectangle, grave.rotation_degrees, camera, bounds)
         })
         .collect::<Vec<_>>();
     let visible_registration_entities = visible_registration_objects
         .iter()
-        .map(|grave| grave.id())
+        .map(|grave| grave.id)
         .collect::<HashSet<_>>();
     let labels_by_entity = registration_labels_by_entity(cemetery, &visible_registration_entities);
 
     for grave in visible_registration_objects {
-        let rectangle = grave.rectangle();
-        let path = rotated_rectangle_path(rectangle, grave.rotation_degrees(), camera);
-        let registration_entity = grave.id();
+        let rectangle = grave.rectangle;
+        let path = rotated_rectangle_path(rectangle, grave.rotation_degrees, camera);
+        let registration_entity = grave.id;
 
-        frame.fill(&path, grave.color().to_iced());
+        frame.fill(&path, grave.color.to_iced());
         registration_labels(
             frame,
             labels_by_entity
@@ -293,7 +294,7 @@ pub fn registration_objects(
                 .unwrap_or_default(),
             &registration_label(registration_entity),
             rectangle,
-            grave.rotation_degrees(),
+            grave.rotation_degrees,
             camera,
         );
 
@@ -427,7 +428,7 @@ fn registration_labels_by_entity(
 ) -> HashMap<EntityId, Vec<String>> {
     let mut labels = HashMap::new();
 
-    for person in cemetery.people() {
+    for person in PersonSystem::all(cemetery) {
         if let Some(registration_entity) =
             person.registered_entity().filter(|registration_entity| {
                 visible_registration_entities.contains(registration_entity)

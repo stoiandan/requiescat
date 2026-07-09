@@ -5,6 +5,7 @@ use super::Tool;
 use super::map_canvas::{CanvasState, DragState};
 use super::map_editor::{MapEditor, Message};
 use crate::models::MapObjectRectangle;
+use crate::models::map_world::systems::{RegistrationSystem, StyledObjectSystem};
 
 fn is_worth_drawing(starting_point: Point, ending_point: Point) -> bool {
     (starting_point.x - ending_point.x).abs() >= 5.0
@@ -142,7 +143,7 @@ fn handle_left_release(
         Tool::Select => {
             let to_world = editor.camera().screen_to_world(cursor);
             return Some(Action::publish(Message::SelectRegistrationObject(
-                editor.map_world().registration_entity_at(to_world),
+                RegistrationSystem::entity_at(editor.map_world(), to_world),
             )));
         }
         Tool::Draw => {}
@@ -157,10 +158,10 @@ fn handle_left_release(
         Tool::Grab => {}
         Tool::Erase => {
             let to_world = editor.camera().screen_to_world(cursor);
-            if let Some(id) = editor.map_world().registration_entity_at(to_world) {
+            if let Some(id) = RegistrationSystem::entity_at(editor.map_world(), to_world) {
                 return Some(Action::publish(Message::EraseRegistrationObject(id)));
             }
-            if let Some(id) = editor.map_world().styled_entity_at(to_world) {
+            if let Some(id) = StyledObjectSystem::entity_at(editor.map_world(), to_world) {
                 return Some(Action::publish(Message::EraseStyledObject(id)));
             }
         }

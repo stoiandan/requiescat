@@ -7,6 +7,7 @@ use super::content::PdfContent;
 use super::layout::{MapBounds, MapTransform, PageLayout, grid_interval};
 use super::map_geometry::PdfRectangle;
 use crate::label_layout;
+use crate::models::map_world::systems::{PersonSystem, RegistrationSystem, StyledObjectSystem};
 use crate::models::{EntityId, MapObjectColor, MapObjectRectangle, MapObjectStyle, MapWorld};
 
 pub(super) fn header(content: &mut PdfContent, options: &PdfExportOptions, layout: PageLayout) {
@@ -59,11 +60,11 @@ pub(super) fn map(
 
     let labels_by_registration_entity = labels_by_registration_entity(cemetery);
 
-    for grave in cemetery.registration_objects() {
-        let pdf_rectangle = PdfRectangle::from_map(grave.rectangle(), &transform);
+    for grave in RegistrationSystem::objects(cemetery) {
+        let pdf_rectangle = PdfRectangle::from_map(grave.rectangle, &transform);
         let corners =
-            PdfRectangle::corners_from_map(grave.rectangle(), grave.rotation_degrees(), &transform);
-        let (red, green, blue) = rgb(grave.color());
+            PdfRectangle::corners_from_map(grave.rectangle, grave.rotation_degrees, &transform);
+        let (red, green, blue) = rgb(grave.color);
 
         content.fill_color(red, green, blue);
         content.polygon(&corners);
@@ -77,10 +78,10 @@ pub(super) fn map(
         render_registration_label(
             content,
             labels_by_registration_entity
-                .get(&grave.id())
+                .get(&grave.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
-            &grave.id().to_string(),
+            &grave.id.to_string(),
             pdf_rectangle.x,
             pdf_rectangle.y,
             pdf_rectangle.width,
@@ -133,21 +134,21 @@ fn render_grid(content: &mut PdfContent, bounds: &MapBounds, transform: &MapTran
 }
 
 fn render_styled_objects(content: &mut PdfContent, world: &MapWorld, transform: &MapTransform) {
-    for object in world.styled_objects() {
-        let (red, green, blue) = rgb(object.color());
+    for object in StyledObjectSystem::objects(world) {
+        let (red, green, blue) = rgb(object.color);
         content.stroke_color(red, green, blue);
 
-        match object.style() {
+        match object.style.unwrap_or_default() {
             MapObjectStyle::Wall => render_wall(
                 content,
-                object.rectangle(),
-                object.rotation_degrees(),
+                object.rectangle,
+                object.rotation_degrees,
                 transform,
             ),
             MapObjectStyle::Road => render_road(
                 content,
-                object.rectangle(),
-                object.rotation_degrees(),
+                object.rectangle,
+                object.rotation_degrees,
                 transform,
             ),
         }
@@ -269,7 +270,7 @@ fn render_registration_label(
 fn labels_by_registration_entity(cemetery: &MapWorld) -> HashMap<EntityId, Vec<String>> {
     let mut labels = HashMap::new();
 
-    for person in cemetery.people() {
+    for person in PersonSystem::all(cemetery) {
         if let Some(registration_entity) = person.registered_entity() {
             labels
                 .entry(registration_entity)

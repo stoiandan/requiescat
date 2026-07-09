@@ -1,6 +1,7 @@
 use iced::{Point, Size};
 
 use crate::models::MapWorld;
+use crate::models::map_world::systems::{RegistrationSystem, StyledObjectSystem};
 
 const A0_LANDSCAPE_WIDTH: f32 = 3370.39;
 const A0_LANDSCAPE_HEIGHT: f32 = 2383.94;
@@ -50,21 +51,24 @@ pub(super) struct MapBounds {
 
 impl MapBounds {
     pub(super) fn from_map_world(cemetery: &MapWorld) -> Option<Self> {
-        let mut points = cemetery
-            .registration_objects()
+        let mut points = RegistrationSystem::objects(cemetery)
             .into_iter()
             .flat_map(|grave| {
                 grave
-                    .rectangle()
-                    .corners_rotated(grave.rotation_degrees())
+                    .rectangle
+                    .corners_rotated(grave.rotation_degrees)
                     .into_iter()
             })
-            .chain(cemetery.styled_objects().into_iter().flat_map(|delimiter| {
-                delimiter
-                    .rectangle()
-                    .corners_rotated(delimiter.rotation_degrees())
+            .chain(
+                StyledObjectSystem::objects(cemetery)
                     .into_iter()
-            }));
+                    .flat_map(|delimiter| {
+                        delimiter
+                            .rectangle
+                            .corners_rotated(delimiter.rotation_degrees)
+                            .into_iter()
+                    }),
+            );
         let first = points.next()?;
         let mut bounds = Self {
             min: first,

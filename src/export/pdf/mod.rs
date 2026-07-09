@@ -68,6 +68,7 @@ mod tests {
 
     use iced::{Point, Size};
 
+    use crate::models::map_world::systems::{PersonSystem, RegistrationSystem};
     use crate::models::{MapObjectColor, MapObjectRectangle, MapWorld, PersonDate, Tags};
 
     use super::*;
@@ -84,11 +85,13 @@ mod tests {
     #[test]
     fn exports_non_empty_cemetery_as_pdf() {
         let mut cemetery = MapWorld::default();
-        let registration_entity = cemetery.spawn_registration_object(
+        let registration_entity = RegistrationSystem::spawn(
+            &mut cemetery,
             MapObjectRectangle::from_top_left_size(Point::new(10.0, 20.0), Size::new(40.0, 24.0)),
             MapObjectColor::DEFAULT,
         );
-        cemetery.create_person_with_details(
+        PersonSystem::create_with_details(
+            &mut cemetery,
             "Ada".to_owned(),
             "Lovelace".to_owned(),
             PersonDate::parse("10-12-1815").unwrap(),

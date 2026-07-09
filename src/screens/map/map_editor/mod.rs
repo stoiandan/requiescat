@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+mod systems;
+
 use super::Camera;
 use super::drafts::{MapObjectGpsEditDraft, NewPersonDraft, PersonEditDraft};
 use super::map_canvas::LocalizedMapCanvas;
@@ -10,9 +12,15 @@ use iced::widget::{
 use iced::{Background, Border, Color, Element, Length, Point, Shadow, Theme, Vector};
 
 use crate::localization::{Localizer, MessageId};
-use crate::models::{EntityId, MapObjectRectangle, MapWorld, Person, PersonId, Tags};
+use crate::models::map_world::systems::{
+    EntitySystem, PersonSystem, RegistrationSystem, TransformSystem,
+};
+use crate::models::{
+    EntityId, MapObjectColor, MapObjectGps, MapObjectRectangle, MapWorld, Person, PersonId, Tags,
+};
 use crate::screens::ConfirmationDialog;
 use crate::theme;
+use systems::EditorUpdateSystem;
 
 #[derive(Default)]
 pub struct MapEditor {
@@ -106,178 +114,7 @@ impl MapEditor {
     }
 
     pub fn update(&mut self, message: Message) -> UpdateOutcome {
-        match message {
-            Message::OpenPersonDetails(_) => UpdateOutcome::Unchanged,
-            Message::SubmitNewPerson => {
-                if self.submit_new_person() {
-                    UpdateOutcome::Changed
-                } else {
-                    UpdateOutcome::Unchanged
-                }
-            }
-            Message::NewPersonFieldChanged(field, value) => {
-                self.new_person.set(field, value);
-                UpdateOutcome::Unchanged
-            }
-            Message::CreateRegistrationObject(rectangle) => {
-                let id = self.map_world.spawn_registration_object(
-                    rectangle,
-                    self.toolbar.selected_registration_entity_color(),
-                );
-                self.selected_registration_entity = Some(id);
-                self.remember_created_registration_object(id);
-                self.invalidate_map();
-                UpdateOutcome::Changed
-            }
-            Message::CreateStyledObject(rectangle) => {
-                self.map_world.spawn_styled_object(
-                    rectangle,
-                    self.toolbar.selected_registration_entity_color(),
-                    self.toolbar.selected_styled_object_style(),
-                );
-                self.invalidate_map();
-                UpdateOutcome::Changed
-            }
-            Message::ToolBarAction(action) => {
-                let previous_show_grid = self.toolbar.show_grid();
-                let previous_rotation_targets = self.rotation_targets();
-                self.toolbar.update(action);
-                if self.toolbar.show_grid() != previous_show_grid
-                    || self.rotation_targets() != previous_rotation_targets
-                {
-                    self.invalidate_map();
-                }
-                if let ToolbarAction::SelectMapObjectColor(color) = action
-                    && let Some(id) = self.selected_registration_entity()
-                {
-                    return self.update_registration_object(id, |grave| grave.with_color(color));
-                }
-                UpdateOutcome::Unchanged
-            }
-            Message::CanvasCursorChanged(cursor) => {
-                self.canvas_cursor = cursor;
-                UpdateOutcome::Unchanged
-            }
-            Message::DuplicateLastRegistrationObjectAtCursor => {
-                self.duplicate_last_registration_object_at_cursor()
-            }
-            Message::EraseRegistrationObject(id) => {
-                self.map_world.remove_entity(id);
-                if self.selected_registration_entity == Some(id) {
-                    self.selected_registration_entity = None;
-                }
-                self.invalidate_map();
-                UpdateOutcome::Changed
-            }
-            Message::EraseStyledObject(id) => {
-                self.map_world.remove_entity(id);
-                self.invalidate_map();
-                UpdateOutcome::Changed
-            }
-            Message::MoveEntity { id, delta } => {
-                if self.map_world.move_entity(id, delta) {
-                    self.invalidate_map();
-                    UpdateOutcome::DeferredChange
-                } else {
-                    UpdateOutcome::Unchanged
-                }
-            }
-            Message::RotateEntity {
-                id,
-                rotation_degrees,
-            } => {
-                if self.map_world.rotate_entity(id, rotation_degrees) {
-                    self.invalidate_map();
-                    UpdateOutcome::DeferredChange
-                } else {
-                    UpdateOutcome::Unchanged
-                }
-            }
-            Message::PanCamera(delta) => {
-                self.camera.pan_by_canvas_delta(delta);
-                self.invalidate_map();
-                UpdateOutcome::Unchanged
-            }
-            Message::ZoomCamera { cursor, amount } => {
-                self.camera.zoom_at(cursor, amount);
-                self.invalidate_map();
-                UpdateOutcome::Unchanged
-            }
-            Message::SelectRegistrationObject(id) => {
-                if self.selected_registration_entity != id {
-                    self.selected_registration_entity = id;
-                    self.invalidate_map();
-                }
-                UpdateOutcome::Unchanged
-            }
-            Message::UpdateRegistrationObjectGps(id, axis, value) => {
-                self.update_map_object_gps(id, axis, value)
-            }
-            Message::RegistrationTagInputChanged(id, value) => {
-                self.registration_tag_inputs.insert(id, value);
-                UpdateOutcome::Unchanged
-            }
-            Message::AddRegistrationTags(id) => self.add_registration_tags(id),
-            Message::RequestRemoveRegistrationTag(id, tag) => {
-                if self.map_world.registration_object(id).is_some() {
-                    self.pending_registration_tag_removal = Some(PendingRegistrationTagRemoval {
-                        registration_entity: id,
-                        tag,
-                    });
-                }
-                UpdateOutcome::Unchanged
-            }
-            Message::CancelRemoveRegistrationTag => {
-                self.pending_registration_tag_removal = None;
-                UpdateOutcome::Unchanged
-            }
-            Message::ConfirmRemoveRegistrationTag(id, tag) => {
-                self.remove_registration_tag(id, &tag)
-            }
-            Message::SelectPerson(id) => {
-                self.selected_person = Some(id);
-                let previous_grave = self.selected_registration_entity;
-                self.selected_registration_entity = self
-                    .map_world
-                    .registered_object_for_person(id)
-                    .map(|grave| grave.id());
-                if let Some(registration_entity) = self.selected_registration_entity {
-                    self.center_camera_on_registration_object(registration_entity);
-                }
-                if self.selected_registration_entity != previous_grave {
-                    self.invalidate_map();
-                }
-                UpdateOutcome::Unchanged
-            }
-            Message::PersonSearchChanged(value) => {
-                self.person_search = value;
-                UpdateOutcome::Unchanged
-            }
-            Message::RegistrationSearchChanged(value) => {
-                self.registration_search = value;
-                self.invalidate_map();
-                UpdateOutcome::Unchanged
-            }
-            Message::RegisterPersonToSelectedEntity(person_id) => {
-                if let Some(registration_entity) = self.selected_registration_entity {
-                    self.map_world
-                        .register_person_to_entity(person_id, registration_entity);
-                    self.invalidate_map();
-                    UpdateOutcome::Changed
-                } else {
-                    UpdateOutcome::Unchanged
-                }
-            }
-            Message::UnregisterPersonFromEntity(person_id) => {
-                self.map_world.unregister_person(person_id);
-                self.invalidate_map();
-                UpdateOutcome::Changed
-            }
-            Message::UpdatePersonField(id, field, value) => {
-                self.update_person_field(id, field, value)
-            }
-            Message::CommitPendingChanges => UpdateOutcome::Commit,
-        }
+        EditorUpdateSystem::update(self, message)
     }
 
     pub fn view<'a>(
@@ -360,7 +197,7 @@ impl MapEditor {
         localizer: &'a Localizer,
         person_id: PersonId,
     ) -> Element<'a, Message> {
-        let content = if let Some(person) = self.map_world.person(person_id) {
+        let content = if let Some(person) = PersonSystem::get(&self.map_world, person_id) {
             column![
                 text(localizer.text(MessageId::Person)).size(20),
                 self.person_editor(localizer, person)
@@ -480,7 +317,7 @@ impl MapEditor {
         ]
         .spacing(8);
 
-        if let Some(grave) = self.map_world.registration_object(registration_entity) {
+        if let Some(grave) = RegistrationSystem::object(&self.map_world, registration_entity) {
             let gps = MapObjectGpsEditDraft::for_registration_object(
                 &grave,
                 self.map_object_gps_edits.get(&registration_entity),
@@ -522,7 +359,7 @@ impl MapEditor {
                 );
         }
 
-        let people = self.map_world.people_registered_to(registration_entity);
+        let people = PersonSystem::registered_to_entity(&self.map_world, registration_entity);
 
         if people.is_empty() {
             content = content.push(text(localizer.text(MessageId::NoPersonsAssociated)).style(
@@ -536,11 +373,11 @@ impl MapEditor {
             }
         }
 
-        if let Some(grave) = self.map_world.registration_object(registration_entity) {
+        if let Some(grave) = RegistrationSystem::object(&self.map_world, registration_entity) {
             content = content.push(self.registration_tag_editor(
                 localizer,
                 registration_entity,
-                grave.tags().clone(),
+                grave.tags.clone(),
             ));
         }
 
@@ -598,8 +435,7 @@ impl MapEditor {
             localizer.text(MessageId::SearchPeople),
             &self.person_search,
             Message::PersonSearchChanged,
-            self.map_world
-                .search_people(&self.person_search)
+            PersonSystem::search(&self.map_world, &self.person_search)
                 .into_iter()
                 .map(|person| self.person_result(localizer, person)),
         )
@@ -611,10 +447,9 @@ impl MapEditor {
             localizer.text(MessageId::SearchGraves),
             &self.registration_search,
             Message::RegistrationSearchChanged,
-            self.map_world
-                .search_registration_objects(&self.registration_search)
+            RegistrationSystem::search(&self.map_world, &self.registration_search)
                 .into_iter()
-                .map(|grave| self.registration_result(localizer, grave.id(), grave.tags().clone())),
+                .map(|grave| self.registration_result(localizer, grave.id, grave.tags.clone())),
         )
     }
 
@@ -813,29 +648,32 @@ impl MapEditor {
                 id,
                 value,
                 PersonEditDraft::with_first_name,
-                Person::with_first_name,
+                PersonSystem::set_first_name,
             ),
             PersonField::LastName => self.update_person_draft(
                 id,
                 value,
                 PersonEditDraft::with_last_name,
-                Person::with_last_name,
+                PersonSystem::set_last_name,
             ),
             PersonField::DateOfBirth => self.update_person_draft(
                 id,
                 value,
                 PersonEditDraft::with_date_of_birth,
-                Person::with_date_of_birth,
+                PersonSystem::set_date_of_birth,
             ),
             PersonField::DateOfDecease => self.update_person_draft(
                 id,
                 value,
                 PersonEditDraft::with_date_of_decease,
-                Person::with_date_of_decease,
+                PersonSystem::set_date_of_decease,
             ),
-            PersonField::Tags => {
-                self.update_person_draft(id, value, PersonEditDraft::with_tags, Person::with_tags)
-            }
+            PersonField::Tags => self.update_person_draft(
+                id,
+                value,
+                PersonEditDraft::with_tags,
+                PersonSystem::set_tags,
+            ),
         }
     }
 
@@ -844,7 +682,7 @@ impl MapEditor {
         id: PersonId,
         value: String,
         draft_update: impl FnOnce(PersonEditDraft, String) -> (PersonEditDraft, Option<Value>),
-        person_update: impl FnOnce(Person, Value) -> Person,
+        person_update: impl FnOnce(&mut MapWorld, PersonId, Value) -> bool,
     ) -> UpdateOutcome {
         let draft = self.person_edits.remove(&id).unwrap_or_default();
         let (draft, parsed) = draft_update(draft, value);
@@ -854,15 +692,16 @@ impl MapEditor {
             return UpdateOutcome::Unchanged;
         };
 
-        self.update_person(id, |person| person_update(person, parsed))
+        self.update_person(id, parsed, person_update)
     }
 
-    fn update_person(
+    fn update_person<Value>(
         &mut self,
         id: PersonId,
-        update: impl FnOnce(Person) -> Person,
+        value: Value,
+        update: impl FnOnce(&mut MapWorld, PersonId, Value) -> bool,
     ) -> UpdateOutcome {
-        if self.map_world.update_person(id, update) {
+        if update(&mut self.map_world, id, value) {
             self.invalidate_map();
             UpdateOutcome::Changed
         } else {
@@ -876,7 +715,7 @@ impl MapEditor {
         axis: GpsAxis,
         value: String,
     ) -> UpdateOutcome {
-        let Some(grave) = self.map_world.registration_object(id) else {
+        let Some(grave) = RegistrationSystem::object(&self.map_world, id) else {
             return UpdateOutcome::Unchanged;
         };
 
@@ -899,9 +738,7 @@ impl MapEditor {
             return UpdateOutcome::Unchanged;
         };
 
-        if self.update_registration_object(id, |grave| grave.with_gps(gps))
-            == UpdateOutcome::Changed
-        {
+        if self.commit_registration_gps(id, gps) == UpdateOutcome::Changed {
             self.map_object_gps_edits.remove(&id);
             UpdateOutcome::Changed
         } else {
@@ -910,7 +747,7 @@ impl MapEditor {
     }
 
     fn add_registration_tags(&mut self, id: EntityId) -> UpdateOutcome {
-        let Some(grave) = self.map_world.registration_object(id) else {
+        let Some(grave) = RegistrationSystem::object(&self.map_world, id) else {
             return UpdateOutcome::Unchanged;
         };
 
@@ -924,28 +761,46 @@ impl MapEditor {
             return UpdateOutcome::Unchanged;
         }
 
-        let tags = grave.tags().merged(&new_tags);
+        let tags = grave.tags.merged(&new_tags);
         self.registration_tag_inputs.remove(&id);
-        self.update_registration_object(id, |grave| grave.with_tags(tags))
+        self.commit_registration_tags(id, tags)
     }
 
     fn remove_registration_tag(&mut self, id: EntityId, tag: &str) -> UpdateOutcome {
-        let Some(grave) = self.map_world.registration_object(id) else {
+        let Some(grave) = RegistrationSystem::object(&self.map_world, id) else {
             self.pending_registration_tag_removal = None;
             return UpdateOutcome::Unchanged;
         };
 
-        let tags = grave.tags().without(tag);
+        let tags = grave.tags.without(tag);
         self.pending_registration_tag_removal = None;
-        self.update_registration_object(id, |grave| grave.with_tags(tags))
+        self.commit_registration_tags(id, tags)
     }
 
-    fn update_registration_object(
+    fn commit_registration_color(&mut self, id: EntityId, color: MapObjectColor) -> UpdateOutcome {
+        if RegistrationSystem::set_color(&mut self.map_world, id, color) {
+            self.invalidate_map();
+            UpdateOutcome::Changed
+        } else {
+            UpdateOutcome::Unchanged
+        }
+    }
+
+    fn commit_registration_gps(
         &mut self,
         id: EntityId,
-        update: impl FnOnce(crate::models::MapObject) -> crate::models::MapObject,
+        gps: Option<MapObjectGps>,
     ) -> UpdateOutcome {
-        if self.map_world.update_registration_object(id, update) {
+        if RegistrationSystem::set_gps(&mut self.map_world, id, gps) {
+            self.invalidate_map();
+            UpdateOutcome::Changed
+        } else {
+            UpdateOutcome::Unchanged
+        }
+    }
+
+    fn commit_registration_tags(&mut self, id: EntityId, tags: Tags) -> UpdateOutcome {
+        if RegistrationSystem::set_tags(&mut self.map_world, id, tags) {
             self.invalidate_map();
             UpdateOutcome::Changed
         } else {
@@ -959,17 +814,16 @@ impl MapEditor {
 
     pub(super) fn selected_registration_entity(&self) -> Option<EntityId> {
         self.selected_registration_entity
-            .filter(|id| self.map_world.registration_object(*id).is_some())
+            .filter(|id| RegistrationSystem::object(&self.map_world, *id).is_some())
     }
 
     pub(super) fn highlighted_registration_entities(&self) -> Vec<EntityId> {
         if self.registration_search.trim().is_empty() {
             Vec::new()
         } else {
-            self.map_world
-                .search_registration_objects(&self.registration_search)
+            RegistrationSystem::search(&self.map_world, &self.registration_search)
                 .into_iter()
-                .map(|grave| grave.id())
+                .map(|grave| grave.id)
                 .collect()
         }
     }
@@ -997,7 +851,8 @@ impl MapEditor {
             return false;
         };
 
-        let id = self.map_world.create_person_with_details(
+        let id = PersonSystem::create_with_details(
+            &mut self.map_world,
             details.first_name,
             details.last_name,
             details.date_of_birth,
@@ -1019,8 +874,8 @@ impl MapEditor {
     }
 
     fn center_camera_on_registration_object(&mut self, registration_entity: EntityId) {
-        if let Some(grave) = self.map_world.registration_object(registration_entity) {
-            self.camera.center_on(grave.rectangle().center());
+        if let Some(grave) = RegistrationSystem::object(&self.map_world, registration_entity) {
+            self.camera.center_on(grave.rectangle.center());
             self.invalidate_map();
         }
     }
@@ -1034,13 +889,18 @@ impl MapEditor {
 
         let rectangle = MapObjectRectangle::from_top_left_size(
             top_left,
-            last_created_registration_object.rectangle().size(),
+            last_created_registration_object.rectangle.size(),
         );
-        let id = self
-            .map_world
-            .spawn_registration_object(rectangle, last_created_registration_object.color());
-        self.map_world
-            .rotate_entity(id, last_created_registration_object.rotation_degrees());
+        let id = RegistrationSystem::spawn(
+            &mut self.map_world,
+            rectangle,
+            last_created_registration_object.color,
+        );
+        TransformSystem::rotate_entity(
+            &mut self.map_world,
+            id,
+            last_created_registration_object.rotation_degrees,
+        );
         self.selected_registration_entity = Some(id);
         self.remember_created_registration_object(id);
         self.invalidate_map();
@@ -1052,9 +912,9 @@ impl MapEditor {
         self.last_created_registration_object = Some(id);
     }
 
-    fn last_created_registration_object(&self) -> Option<crate::models::MapObject> {
+    fn last_created_registration_object(&self) -> Option<crate::models::EntitySnapshot> {
         self.last_created_registration_object
-            .and_then(|id| self.map_world.registration_object(id))
+            .and_then(|id| RegistrationSystem::object(&self.map_world, id))
     }
 
     pub(super) fn selected_tool(&self) -> Tool {
@@ -1078,7 +938,7 @@ impl MapEditor {
     }
 
     pub(super) fn object_at(&self, point: Point) -> Option<EntityId> {
-        self.map_world.entity_at(point)
+        EntitySystem::entity_at(&self.map_world, point)
     }
 
     pub(super) fn rotation_targets(&self) -> Vec<EntityId> {
@@ -1086,11 +946,11 @@ impl MapEditor {
             return Vec::new();
         }
 
-        self.map_world.entities()
+        EntitySystem::entities(&self.map_world)
     }
 
     pub(super) fn rotation_handle_position(&self, id: EntityId) -> Option<Point> {
-        let (rectangle, rotation_degrees) = self.map_world.entity_geometry(id)?;
+        let (rectangle, rotation_degrees) = TransformSystem::geometry(&self.map_world, id)?;
         let handle_offset = 24.0 / self.camera.zoom.max(0.1);
 
         Some(rectangle.point_at_rotated(
@@ -1105,7 +965,7 @@ impl MapEditor {
         id: EntityId,
         world_cursor: Point,
     ) -> Option<f32> {
-        let center = self.map_world.entity_geometry(id)?.0.center();
+        let center = TransformSystem::geometry(&self.map_world, id)?.0.center();
         let delta = world_cursor - center;
 
         Some(delta.y.atan2(delta.x).to_degrees() + 90.0)
@@ -1279,485 +1139,4 @@ fn danger_button(_: &Theme, status: button::Status) -> button::Style {
 }
 
 #[cfg(test)]
-mod tests {
-    use iced::Size;
-
-    use crate::models::{MapObjectColor, PersonDate};
-
-    use super::*;
-
-    fn rectangle_at(x: f32, y: f32) -> MapObjectRectangle {
-        MapObjectRectangle::from_top_left_size(Point::new(x, y), Size::new(40.0, 20.0))
-    }
-
-    fn create_person(editor: &mut MapEditor, registration_entity: Option<EntityId>) -> PersonId {
-        editor.map_world.create_person_with_details(
-            "Ada".to_owned(),
-            "Lovelace".to_owned(),
-            PersonDate::parse("10-12-1815").unwrap(),
-            None,
-            registration_entity,
-            Tags::default(),
-        )
-    }
-
-    fn create_registration_object(editor: &mut MapEditor, x: f32, y: f32) -> EntityId {
-        editor
-            .map_world
-            .spawn_registration_object(rectangle_at(x, y), MapObjectColor::default())
-    }
-
-    fn registration_tags(editor: &MapEditor, registration_entity: EntityId) -> Option<String> {
-        editor
-            .map_world
-            .registration_object(registration_entity)
-            .map(|grave| grave.tags_text())
-    }
-
-    #[test]
-    fn assign_person_to_selected_registration_entity_requires_a_selected_registration_entity() {
-        let mut editor = MapEditor::default();
-        let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
-        let person_id = create_person(&mut editor, None);
-
-        editor.update(Message::RegisterPersonToSelectedEntity(person_id));
-
-        assert_eq!(
-            editor
-                .map_world
-                .person(person_id)
-                .and_then(Person::registered_entity),
-            None
-        );
-
-        editor.update(Message::SelectRegistrationObject(Some(registration_entity)));
-        editor.update(Message::RegisterPersonToSelectedEntity(person_id));
-
-        assert_eq!(
-            editor
-                .map_world
-                .person(person_id)
-                .and_then(Person::registered_entity),
-            Some(registration_entity)
-        );
-    }
-
-    #[test]
-    fn unregister_person_clears_their_grave() {
-        let mut editor = MapEditor::default();
-        let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
-        let person_id = create_person(&mut editor, Some(registration_entity));
-
-        editor.update(Message::UnregisterPersonFromEntity(person_id));
-
-        assert_eq!(
-            editor
-                .map_world
-                .person(person_id)
-                .and_then(Person::registered_entity),
-            None
-        );
-    }
-
-    #[test]
-    fn select_person_goes_to_their_grave() {
-        let mut editor = MapEditor::default();
-        let registration_entity = create_registration_object(&mut editor, 100.0, 200.0);
-        let person_id = create_person(&mut editor, Some(registration_entity));
-
-        editor.update(Message::SelectPerson(person_id));
-
-        assert_eq!(editor.selected_person, Some(person_id));
-        assert_eq!(
-            editor.selected_registration_entity,
-            Some(registration_entity)
-        );
-        assert_eq!(editor.camera.offset, Point::new(-180.0, -40.0));
-    }
-
-    #[test]
-    fn new_person_requires_name_and_valid_birth_date() {
-        let mut editor = MapEditor::default();
-
-        editor.update(Message::NewPersonFieldChanged(
-            NewPersonField::FirstName,
-            "Ada".to_owned(),
-        ));
-        editor.update(Message::NewPersonFieldChanged(
-            NewPersonField::LastName,
-            "Lovelace".to_owned(),
-        ));
-        editor.update(Message::NewPersonFieldChanged(
-            NewPersonField::DateOfBirth,
-            "not a date".to_owned(),
-        ));
-
-        assert!(!editor.can_submit_new_person());
-
-        editor.update(Message::NewPersonFieldChanged(
-            NewPersonField::DateOfBirth,
-            "10-12-1815".to_owned(),
-        ));
-        editor.update(Message::NewPersonFieldChanged(
-            NewPersonField::DateOfDecease,
-            "also bad".to_owned(),
-        ));
-
-        assert!(!editor.can_submit_new_person());
-
-        editor.update(Message::NewPersonFieldChanged(
-            NewPersonField::DateOfDecease,
-            "27-11-1852".to_owned(),
-        ));
-
-        assert!(editor.can_submit_new_person());
-    }
-
-    #[test]
-    fn person_date_edit_preserves_intermediate_text_until_valid() {
-        let mut editor = MapEditor::default();
-        let person_id = create_person(&mut editor, None);
-
-        editor.update(Message::UpdatePersonField(
-            person_id,
-            PersonField::DateOfBirth,
-            "10-12-181".to_owned(),
-        ));
-
-        assert_eq!(
-            editor
-                .person_edits
-                .get(&person_id)
-                .and_then(|draft| draft.date_of_birth.as_deref()),
-            Some("10-12-181")
-        );
-        assert_eq!(
-            editor
-                .map_world
-                .person(person_id)
-                .map(Person::date_of_birth),
-            Some("10-12-1815")
-        );
-
-        editor.update(Message::UpdatePersonField(
-            person_id,
-            PersonField::DateOfBirth,
-            "10-12-1816".to_owned(),
-        ));
-
-        assert_eq!(
-            editor
-                .map_world
-                .person(person_id)
-                .map(Person::date_of_birth),
-            Some("10-12-1816")
-        );
-    }
-
-    #[test]
-    fn danger_button_uses_red_background() {
-        let style = danger_button(&Theme::Dark, button::Status::Active);
-
-        assert_eq!(style.background, Some(Background::Color(theme::DANGER)));
-        assert_eq!(style.text_color, Color::WHITE);
-    }
-
-    #[test]
-    fn created_graves_use_selected_toolbar_color() {
-        let mut editor = MapEditor::default();
-        let color = crate::models::MapObjectColor::from_rgb8(122, 77, 161);
-
-        editor.update(Message::ToolBarAction(ToolbarAction::SelectMapObjectColor(
-            color,
-        )));
-        editor.update(Message::CreateRegistrationObject(rectangle_at(0.0, 0.0)));
-
-        assert_eq!(editor.map_world.registration_objects()[0].color(), color);
-    }
-
-    #[test]
-    fn duplicate_last_registration_object_requires_a_created_object_and_canvas_cursor() {
-        let mut editor = MapEditor::default();
-
-        assert!(editor.last_created_registration_object().is_none());
-        assert_eq!(
-            editor.update(Message::DuplicateLastRegistrationObjectAtCursor),
-            UpdateOutcome::Unchanged
-        );
-
-        editor.update(Message::CreateRegistrationObject(rectangle_at(0.0, 0.0)));
-        assert!(editor.last_created_registration_object().is_some());
-        assert_eq!(
-            editor.update(Message::DuplicateLastRegistrationObjectAtCursor),
-            UpdateOutcome::Unchanged
-        );
-        assert_eq!(editor.map_world.registration_objects().len(), 1);
-    }
-
-    #[test]
-    fn duplicate_last_registration_object_uses_current_size_color_and_rotation_with_a_new_id() {
-        let mut editor = MapEditor::default();
-        let color = crate::models::MapObjectColor::from_rgb8(122, 77, 161);
-
-        editor.update(Message::ToolBarAction(ToolbarAction::SelectMapObjectColor(
-            color,
-        )));
-        editor.update(Message::CreateRegistrationObject(rectangle_at(0.0, 0.0)));
-        editor.update(Message::RotateEntity {
-            id: EntityId::new(1),
-            rotation_degrees: 35.0,
-        });
-        editor.update(Message::CanvasCursorChanged(Some(Point::new(100.0, 200.0))));
-
-        assert_eq!(
-            editor.update(Message::DuplicateLastRegistrationObjectAtCursor),
-            UpdateOutcome::Changed
-        );
-
-        let duplicated = editor
-            .map_world
-            .registration_object(EntityId::new(2))
-            .unwrap();
-        assert_eq!(duplicated.rectangle().top_left(), Point::new(100.0, 200.0));
-        assert_eq!(duplicated.rectangle().size(), rectangle_at(0.0, 0.0).size());
-        assert_eq!(duplicated.color(), color);
-        assert_eq!(duplicated.rotation_degrees(), 35.0);
-    }
-
-    #[test]
-    fn created_delimiters_use_selected_toolbar_color_and_style() {
-        let mut editor = MapEditor::default();
-        let color = crate::models::MapObjectColor::from_rgb8(50, 123, 171);
-
-        editor.update(Message::ToolBarAction(ToolbarAction::SelectMapObjectColor(
-            color,
-        )));
-        editor.update(Message::ToolBarAction(ToolbarAction::SelectMapObjectStyle(
-            crate::models::MapObjectStyle::Road,
-        )));
-        editor.update(Message::CreateStyledObject(rectangle_at(0.0, 0.0)));
-
-        assert_eq!(editor.map_world.styled_objects()[0].color(), color);
-        assert_eq!(
-            editor.map_world.styled_objects()[0].style(),
-            crate::models::MapObjectStyle::Road
-        );
-    }
-
-    #[test]
-    fn map_object_gps_edit_preserves_intermediate_text_until_valid() {
-        let mut editor = MapEditor::default();
-        let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
-
-        assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectGps(
-                registration_entity,
-                GpsAxis::Latitude,
-                "51° 30′".to_owned()
-            )),
-            UpdateOutcome::Unchanged
-        );
-        assert_eq!(
-            editor
-                .map_object_gps_edits
-                .get(&registration_entity)
-                .map(|draft| draft.latitude.as_str()),
-            Some("51° 30′")
-        );
-        assert_eq!(
-            editor
-                .map_world
-                .registration_object(registration_entity)
-                .and_then(|grave| grave.gps()),
-            None
-        );
-
-        assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectGps(
-                registration_entity,
-                GpsAxis::Latitude,
-                "51° 30′ 26.64″ N".to_owned()
-            )),
-            UpdateOutcome::Unchanged
-        );
-        assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectGps(
-                registration_entity,
-                GpsAxis::Longitude,
-                "0° 7′ 40.08″ W".to_owned()
-            )),
-            UpdateOutcome::Changed
-        );
-
-        assert!(
-            !editor
-                .map_object_gps_edits
-                .contains_key(&registration_entity)
-        );
-        assert_eq!(
-            editor
-                .map_world
-                .registration_object(registration_entity)
-                .and_then(|grave| grave.gps())
-                .map(|gps| gps.to_string()),
-            Some("51° 30′ 26.64″ N, 0° 7′ 40.08″ W".to_owned())
-        );
-    }
-
-    #[test]
-    fn empty_map_object_gps_clears_saved_coordinates() {
-        let mut editor = MapEditor::default();
-        let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
-        editor.update(Message::UpdateRegistrationObjectGps(
-            registration_entity,
-            GpsAxis::Latitude,
-            "51° 30′ 26.64″ N".to_owned(),
-        ));
-        editor.update(Message::UpdateRegistrationObjectGps(
-            registration_entity,
-            GpsAxis::Longitude,
-            "0° 7′ 40.08″ W".to_owned(),
-        ));
-
-        assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectGps(
-                registration_entity,
-                GpsAxis::Latitude,
-                " ".to_owned()
-            )),
-            UpdateOutcome::Unchanged
-        );
-        assert_eq!(
-            editor.update(Message::UpdateRegistrationObjectGps(
-                registration_entity,
-                GpsAxis::Longitude,
-                " ".to_owned()
-            )),
-            UpdateOutcome::Changed
-        );
-
-        assert_eq!(
-            editor
-                .map_world
-                .registration_object(registration_entity)
-                .and_then(|grave| grave.gps()),
-            None
-        );
-    }
-
-    #[test]
-    fn registration_tags_are_added_from_input_and_removed_after_confirmation() {
-        let mut editor = MapEditor::default();
-        let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
-        editor.update(Message::RegistrationTagInputChanged(
-            registration_entity,
-            "family plot, veteran".to_owned(),
-        ));
-
-        assert_eq!(
-            editor.update(Message::AddRegistrationTags(registration_entity)),
-            UpdateOutcome::Changed
-        );
-        assert!(
-            !editor
-                .registration_tag_inputs
-                .contains_key(&registration_entity)
-        );
-        assert_eq!(
-            registration_tags(&editor, registration_entity),
-            Some("family plot, veteran".to_owned())
-        );
-        assert_eq!(
-            editor.update(Message::RequestRemoveRegistrationTag(
-                registration_entity,
-                "family plot".to_owned()
-            )),
-            UpdateOutcome::Unchanged
-        );
-        assert!(editor.pending_registration_tag_removal.is_some());
-        assert_eq!(
-            registration_tags(&editor, registration_entity),
-            Some("family plot, veteran".to_owned())
-        );
-
-        assert_eq!(
-            editor.update(Message::ConfirmRemoveRegistrationTag(
-                registration_entity,
-                "family plot".to_owned()
-            )),
-            UpdateOutcome::Changed
-        );
-        assert!(editor.pending_registration_tag_removal.is_none());
-        assert_eq!(
-            registration_tags(&editor, registration_entity),
-            Some("veteran".to_owned())
-        );
-    }
-
-    #[test]
-    fn registration_search_highlights_matching_graves_without_selecting_them() {
-        let mut editor = MapEditor::default();
-        let matching = create_registration_object(&mut editor, 0.0, 0.0);
-        let other = create_registration_object(&mut editor, 100.0, 0.0);
-        editor
-            .map_world
-            .update_registration_object(matching, |grave| {
-                grave.with_tags(Tags::parse("family plot, veteran"))
-            });
-        editor
-            .map_world
-            .update_registration_object(other, |grave| grave.with_tags(Tags::parse("unmarked")));
-
-        assert_eq!(
-            editor.update(Message::RegistrationSearchChanged("veteran".to_owned())),
-            UpdateOutcome::Unchanged
-        );
-
-        assert_eq!(editor.highlighted_registration_entities(), vec![matching]);
-        assert_eq!(editor.selected_registration_entity(), None);
-
-        editor.clear_registration_search();
-
-        assert!(editor.highlighted_registration_entities().is_empty());
-    }
-
-    #[test]
-    fn person_tag_edits_are_searchable() {
-        let mut editor = MapEditor::default();
-        let registration_entity = create_registration_object(&mut editor, 0.0, 0.0);
-        let person_id = create_person(&mut editor, Some(registration_entity));
-
-        assert_eq!(
-            editor.update(Message::UpdatePersonField(
-                person_id,
-                PersonField::Tags,
-                "first programmer, countess".to_owned()
-            )),
-            UpdateOutcome::Changed
-        );
-
-        assert_eq!(editor.map_world.search_people("first programmer").len(), 1);
-    }
-
-    #[test]
-    fn update_reports_only_persistent_model_changes() {
-        let mut editor = MapEditor::default();
-
-        assert_eq!(
-            editor.update(Message::PersonSearchChanged("Ada".to_owned())),
-            UpdateOutcome::Unchanged
-        );
-        assert_eq!(
-            editor.update(Message::PanCamera(Vector::new(4.0, 2.0))),
-            UpdateOutcome::Unchanged
-        );
-        assert_eq!(
-            editor.update(Message::CreateRegistrationObject(rectangle_at(0.0, 0.0))),
-            UpdateOutcome::Changed
-        );
-        assert_eq!(
-            editor.update(Message::CommitPendingChanges),
-            UpdateOutcome::Commit
-        );
-    }
-}
+mod tests;

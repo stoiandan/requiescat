@@ -1,5 +1,5 @@
 use super::map_editor::{GpsAxis, NewPersonField};
-use crate::models::{EntityId, MapObject, MapObjectGps, PersonDate, Tags};
+use crate::models::{EntityId, EntitySnapshot, MapObjectGps, PersonDate, Tags};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct NewPersonDraft {
@@ -119,12 +119,12 @@ impl PersonEditDraft {
 }
 
 impl MapObjectGpsEditDraft {
-    pub(super) fn for_registration_object(grave: &MapObject, draft: Option<&Self>) -> Self {
+    pub(super) fn for_registration_object(grave: &EntitySnapshot, draft: Option<&Self>) -> Self {
         if let Some(draft) = draft {
             return draft.clone();
         }
 
-        grave.gps().map_or_else(Self::default, |gps| Self {
+        grave.gps.map_or_else(Self::default, |gps| Self {
             latitude: gps.latitude_text(),
             longitude: gps.longitude_text(),
         })

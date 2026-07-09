@@ -9,6 +9,7 @@ use iced::{
 };
 use requiescat::export::pdf::{PdfExportOptions, export_cemetery_map};
 use requiescat::localization::{Language, Localizer, MessageId};
+use requiescat::models::map_world::systems::RegistrationSystem;
 use requiescat::models::{MapWorld, PersonId};
 use requiescat::persistence::{
     CemeteryFile, CemeteryLibrary, PersistenceError, SqliteCemeteryRepository,
@@ -1065,7 +1066,7 @@ impl Requiescat {
             empty_message: self.localizer.text(MessageId::EmptyPdfMap),
             footer: self.localizer.count(
                 MessageId::PdfExportFooter,
-                self.editor.map_world().registration_objects().len(),
+                RegistrationSystem::objects(self.editor.map_world()).len(),
             ),
         };
 
